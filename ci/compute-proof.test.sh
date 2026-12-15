@@ -200,14 +200,14 @@ chooseStorage "$(jq '.reservations=[]' <<<"$candidate")"
 [[ $temporary == true && $providerName == jive-jive-compute-test-compute-check-temporary ]]
 proofArgs=$(jq -cn --arg fixture "$fixture" '{fixture:$fixture}')
 : > "$work/calls"
-receipt=$(jq -cn --arg id "$createdId" '{status:"created",shareId:$id,region:"nyc2"}')
+createdReply=$(jq -cn --arg id "$createdId" '{status:"created",shareId:$id,region:"nyc2"}')
 convex() {
   case "$1" in
     computeProof:arm)
       [[ $2 == "$proofArgs" ]] || return 1
       echo 1 ;;
     computeProof:allocated)
-      jq -e --arg f "$fixture" --argjson receipt "$receipt" \
+      jq -e --arg f "$fixture" --argjson receipt "$createdReply" \
         '. == {fixture:$f,creation:$receipt}' <<<"$2" >/dev/null || return 1
       jq -cn --arg id "$createdId" '$id' ;;
     computeProof:removing)
@@ -225,7 +225,7 @@ filesystemCall() {
       : > "$work/allocated"
       echo "$1" >> "$work/calls"
       if [[ $response == lost ]]; then return 1; fi
-      jq -c "$response" <<<"$receipt" ;;
+      jq -c "$response" <<<"$createdReply" ;;
     getExact)
       jq -e --arg id "$createdId" '. == {shareId:$id}' <<<"$2" >/dev/null || return 1
       if [[ -e $work/allocated ]]; then
