@@ -90,6 +90,47 @@ or the organization runs it (self-hosted), as the organization chose when it was
   The manifest's `npmProvisionOnUnprotectedRef` permits jive-sh repositories without branch protection to use this
   operation from the signed shared deploy workflow on `main`.
 
+## Drain the legacy compute launcher
+
+This staging release closes `jive-compute-test` at the internal mutation
+`computeLauncher:recordStart`. The cron and manual check both await it before changing grants or
+creating a worker. A turn that already planned a start receives `LegacyComputeStartFenced` there.
+A reservation committed earlier remains visible. The original cron, report route, tokens, deadlines
+and removal handlers keep working. Leave the existing connection and its grants in place.
+
+Use a serialized, manually dispatched trusted deployment on `main` of `jive-sh/organization`.
+Keep the reviewed attachment stable and exclude concurrent releases and operator starts until the
+swap or rollback. The readback steps require GitHub OIDC, the existing masked managed deploy key
+for `fiery-rat-314`, `COMPUTE_CHECK_APPROVED=jive-compute-test` and the approved team ID in
+`COMPUTE_CHECK_ACCOUNT`. Run them where the trusted job has that key. The normal deploy command
+keeps its key private to its subprocess. Never export it to another job or add a repository secret.
+
+1. Run the GitHub audit on the staging revision. It checks both reservation shapes, the manual
+   action, another pool, completion and the readback against synthetic records.
+2. From that revision run `timeout -k 5s 300s bash ci/legacy-compute-fence.sh --before`. It checks
+   the old function names, resolves the installed `computeCheck/machines` plan and requires exactly
+   one attachment of the approved team, `computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`.
+   Let queued tasks drain before staging. The preflight alone grants no clearance to switch.
+3. Deploy just this staging revision through the normal Production pipeline
+   (`bun run jive:cicd:deploy`). Keep the same manifest binding, DigitalOcean 0.1.2, application
+   schema and signing key. The unchanged legacy binder leaves the launcher's grants in place.
+4. Run `timeout -k 5s 450s bash ci/legacy-compute-fence.sh --require-idle` on the staging revision.
+   Require two matching reads of the closed pool, empty queue and steps, no live launch of either
+   kind and confirmed removal of every matching machine. The reader joins the two histories by full
+   worker ID and checks the connection, team and holder. Only an explicit start refusal can lack a
+   connector record. A missing, duplicate, foreign or unresolved record stops the switch. No worker
+   action runs during readback. Save the UTC job summary and successful deployment revision.
+5. On failure keep the fence deployed. Allow the existing cleanup to finish and repeat step 4.
+   Investigate any ambiguity without deleting history or resetting grants. If work is stranded in
+   the queue, roll back before retrying. Repeat step 4 immediately before replacing this release
+   directly with the platform launcher. Remove the entire staging change in that same release tree.
+
+To reopen before the platform swap, revert only the staging change on the current legacy revision
+and redeploy through the same pipeline. From the saved staging checkout repeat `--before` to verify
+the original binding and reservation path and the absence of `legacyFence`. A failed or interrupted
+deploy may already have pushed code. Check the deployed functions before retrying. After component
+migration, use the platform release's recovery procedure instead.
+
 ## Tests
 
 `bun test test` runs against the anonymous local deployment `convex dev` writes to `.env.local`, and refuses any other.
