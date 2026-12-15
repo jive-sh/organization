@@ -214,7 +214,7 @@ async function exactRun({ ctx, proof, run, step }: {
   if (!proofDefinition || !preparation?.active || preparation.organization !== installation.name ||
       preparation.workerScopedPool !== pool || !(await computeTakeAllowed({
         // The application schema includes the launcher tables alongside its own tables.
-        db: ctx.db as Parameters<typeof computeTakeAllowed>[0]["db"],
+        db: ctx.db as unknown as Parameters<typeof computeTakeAllowed>[0]["db"],
         device: lease.device, workerScopedPool: preparation.workerScopedPool,
         definition: proofDefinition, registered, requirements, steps: [{ workflow, step }],
       }))) {
