@@ -95,19 +95,19 @@ echo "Compute dispatch preserves regular deployment and rejects invalid requests
   convex() {
     printf '%s\n' "$3" >> "$commands"
     case $3 in
-      connection:forOrganization) printf '%s\n' "$roster" ;;
-      --inline-query) printf '%s\n' "$refreshable" ;;
+      connection:forOrganization) printf '%s\n' "$mockRoster" ;;
+      --inline-query) printf '%s\n' "$mockRefreshable" ;;
       *) return 1 ;;
     esac
   }
-  roster=$(jq -c '.[1].expiresAt=1' <<<"$roster")
-  refreshable=true
+  mockRoster=$(jq -c '.[1].expiresAt=1' <<<"$roster")
+  mockRefreshable=true
   readInstalledAccount installed | jq -e '. == {
     state:"verified", account:"team-1", accessToken:"refreshable"
   }' >/dev/null
-  refreshable=false
+  mockRefreshable=false
   readInstalledAccount installed | jq -e '.state == "expired"' >/dev/null
-  roster=$(jq -c '.[0].account.id="team-1"' <<<"$roster")
+  mockRoster=$(jq -c '.[0].account.id="team-1"' <<<"$mockRoster")
   : > "$commands"
   readInstalledAccount installed | jq -e '.state == "teamCount"' >/dev/null
   [[ $(cat "$commands") == connection:forOrganization ]]
