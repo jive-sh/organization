@@ -17,7 +17,7 @@ app=$(convex computeLauncher:releaseReadback '{}')
 roster=$(convex --component computeDigitalOcean connection:forOrganization '{"organization":"jive-sh"}')
 grants=$(readComputeTable grants --component computeDigitalOcean)
 provider=$(jq -nce --arg id "${connection#*:}" --arg account "$COMPUTE_CHECK_ACCOUNT" \
-  --argjson roster "$roster" --argjson grants "$grants" '
+  --arg pool "$pool" --argjson roster "$roster" --argjson grants "$grants" '
   [$roster[] | select(.connection == $id and .account.id == $account)] |
   select(length == 1) | .[0] |
   [.resources[] | select(.provider == "compute")] as $selected |
@@ -26,7 +26,11 @@ provider=$(jq -nce --arg id "${connection#*:}" --arg account "$COMPUTE_CHECK_ACC
     legacyGrants: ([$held[] | select(.resourceType == "volume")] | length),
     legacySelections: ([$selected[] | select(.resourceType == "volume")] | length),
     filesystemGrants: ([$held[] | select(.resourceType == "filesystem")] | length),
-    filesystemSelections: ([$selected[] | select(.resourceType == "filesystem")] | length)
+    filesystemSelections: ([$selected[] | select(.resourceType == "filesystem")] | length),
+    repositoryPoolRun: any($held[]; .holder == "repository:1477074706" and .resourceType == "worker" and
+      .instance == $pool and .permission == "run" and .names == "createdIn"),
+    repositoryTestMounts: ([$held[] | select(.holder == "repository:1477074706" and
+      .resourceType == "filesystem" and .permission == "mount" and (.instance | startswith($pool + "/")))] | length)
   }')
 jq -en --argjson app "$app" --argjson provider "$provider" '
   {application:$app,connector:$provider},
