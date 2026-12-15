@@ -1,77 +1,63 @@
-import { componentsGeneric, internalMutationGeneric, internalQueryGeneric } from "convex/server"
-import { ConvexError, v } from "convex/values"
+import { computeScope } from "./computeScope"
+import { componentsGeneric, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, type DataModelFromSchemaDefinition, type QueryBuilder } from "convex/server"
+import { v } from "convex/values"
 import { computeLauncherFunctions } from "jive-abstract-organization/app/index.js"
-import manifest from "../../package.json"
 import { connectors, organization } from "./installed"
 import { workflows } from "./installedWorkflows"
+import type schema from "./schema"
 
-/** The packages a machine installs to run a workflow from `@jive-sh/workflow-platform`: the versions this server runs. */
-const platformPackages = [
-  `@jive-sh/workflow-platform@${manifest.dependencies["@jive-sh/workflow-platform"]}`,
-  `convex@${manifest.dependencies.convex}`,
-  `effect@${manifest.dependencies.effect}`,
-]
-
-/**
- * The compute launcher: machines on the organization's DigitalOcean connection for the workflow steps that declare a
- * compute worker resource. `launch` runs every minute (`crons.ts`); `check` and `worker` are for checking the connection.
- * Each workflow's machines are set here, so this repository decides what its workflows may cost.
- */
-export const { launch, check, worker, plans, computeConnections, liveFor, launched, grantedWorkers, recordRunning, recordEnd } = computeLauncherFunctions({
+/** The platform installs its own recurring wake when preparation activates this module. */
+export const { prepare: prepareComponent, wake, launch, worker, claim, settle, launched } = computeLauncherFunctions({
+  ...computeScope,
   organization,
   module: "computeLauncher",
   mount: "computeDigitalOcean",
   workerModule: "workers",
   workflows,
-  machines: {
-    // The compute check: one small machine at a time, for at most ten minutes each.
-    computeCheck: {
-      machines: {
-        install: [...platformPackages, `jive-agentic-workflow-compute-check@${manifest.dependencies["jive-agentic-workflow-compute-check"]}`],
-        module: "jive-agentic-workflow-compute-check/workflows",
-        cpus: 1,
-        memoryGib: 1,
-        timeoutSeconds: 600,
-        network: { kind: "internet" },
-        most: 1,
-      },
-    },
-  },
   connectors: { organization, installed: connectors },
   components: componentsGeneric(),
 })
 
-const fencedPool = "jive-compute-test"
-
-// Both legacy actions await this exact mutation before changing grants or calling create.
-// Keep the old wire contract for turns which planned before this deployment.
-export const recordStart = internalMutationGeneric({
+/** Keep the connector's aggregate migration receipt in the same transaction as preparation. */
+export const prepare = internalMutationGeneric({
   args: {
-    worker: v.string(), connection: v.string(), holder: v.string(),
-    workflow: v.union(v.string(), v.null()), resource: v.union(v.string(), v.null()),
-    startedAt: v.number(), deadline: v.number(),
+    organization: v.string(), activate: v.optional(v.boolean()),
+    provision: v.optional(v.array(v.object({ connection: v.string(), instance: v.string() }))),
   },
+  returns: v.object({ grants: v.number(), resources: v.number() }),
   handler: async (ctx, args) => {
-    if (args.worker.startsWith(`${fencedPool}/`)) {
-      throw new ConvexError({ tag: "LegacyComputeStartFenced", pool: fencedPool })
-    }
-    await ctx.db.insert("computeLaunches", { ...args, state: "starting" })
-    return null
+    const counts = await ctx.runMutation(makeFunctionReference<"mutation">("computeLauncher:prepareComponent"), args)
+    if (!args.activate) await ctx.db.insert("computeMigrations", { grants: counts.grants, resources: counts.resources })
+    return counts
   },
 })
 
-// A successful read identifies the staged code. No mutable switch or second reservation entry point.
-export const legacyFence = internalQueryGeneric({
+const internalQuery: QueryBuilder<DataModelFromSchemaDefinition<typeof schema>, "internal"> = internalQueryGeneric
+
+/** Deployment CI can read only the launcher state and aggregate migration receipts. */
+export const releaseReadback = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const rows = await ctx.db.query("computeLaunches").withIndex("by_worker", q =>
-      q.gte("worker", `${fencedPool}/`).lt("worker", `${fencedPool}0`)).collect()
+    const preparation = await ctx.db.query("computePreparation").unique()
+    const migrations = await ctx.db.query("computeMigrations").collect()
+    const schedule = await ctx.db.query("computeSchedules").withIndex("by_module", (q) =>
+      q.eq("module", "computeLauncher")).unique()
+    const job = schedule && await ctx.db.system.get(schedule.job)
+    const bindings = await ctx.db.query("resourceBindings").withIndex("by_workflow_resource", (q) =>
+      q.eq("workflow", "computeCheck")).collect()
+    const legacy = await ctx.db.query("resourceBindings").withIndex("by_provider_type", (q) =>
+      q.eq("provider", "compute").eq("type", "volume")).collect()
     return {
-      organization, fencedPool, active: rows.some(row => row.state === "starting" || row.state === "running"),
-      launches: rows.map(({ worker, connection, holder, workflow, resource, state, endedAt, result }) => ({
-        worker, connection, holder, workflow, resource, state, endedAt: endedAt ?? null,
-        refused: typeof result === "string" && result.startsWith("not started: "),
-      })),
+      active: preparation?.active === true && preparation.organization === organization &&
+        preparation.mount === "computeDigitalOcean" && preparation.workerScopedPool === computeScope.workerScopedPool,
+      scheduled: job?.name === "computeLauncher:wake" && (job.state.kind === "pending" || job.state.kind === "inProgress"),
+      preparations: migrations.length,
+      migratedGrants: migrations.reduce((sum, row) => sum + row.grants, 0),
+      migratedSelections: migrations.reduce((sum, row) => sum + row.resources, 0),
+      legacyBindings: legacy.filter((row) => row.connection.startsWith("computeDigitalOcean:")).length,
+      workerBindings: bindings.filter((row) => row.provider === "compute" && row.type === "worker" &&
+        row.resource === "machines" && row.instance === computeScope.workerScopedPool).length,
+      filesystemBindings: bindings.filter((row) => row.provider === "compute" && row.type === "filesystem").length,
     }
   },
 })

@@ -1,3 +1,4 @@
+import { computeScope } from "./computeScope"
 import { defineApp } from "convex/server"
 import workflowPlatform from "@jive-sh/workflow-platform/component/convex.config.js"
 import { connectorAppEnv, installConnectors, installWorkflows } from "jive-abstract-organization/app/index.js"
@@ -29,7 +30,7 @@ installConnectors({
     // Mounted with no OAuth client: where its client secret lives is an open decision, so it does not sign in yet.
     taskBoardJira: { component: taskBoardJira, env: { REQUIRE_ACCOUNT_ACTIVATION: "true" } },
     cloudflare: { component: cloudflare, env: { REQUIRE_ACCOUNT_ACTIVATION: "true" } },
-    computeDigitalOcean: { component: computeDigitalOcean, env: { WORKER_REPORT_URL: app.env.WORKER_REPORT_URL } },
+    computeDigitalOcean: { component: computeDigitalOcean, env: { WORKER_REPORT_URL: app.env.WORKER_REPORT_URL, WORKER_SCOPED_POOL: computeScope.workerScopedPool } },
   },
 })
 

@@ -1,6 +1,31 @@
-import { defineSchema } from "convex/server"
-import { commentTables, computeLauncherTables, dependencyTables, pipelineArchiveTables, pipelinePublicationTables, proposalTables, repositoryAccountTables, resourceTables, spendingLimitTables, workerTables, workflowAdmissionTables } from "jive-abstract-organization/app/index.js"
+import { computeLauncherTables } from "@jive-sh/workflow-platform"
+import { defineSchema, defineTable } from "convex/server"
+import { v } from "convex/values"
+import { commentTables, dependencyTables, pipelineArchiveTables, pipelinePublicationTables, proposalTables, repositoryAccountTables, resourceTables, spendingLimitTables, workerTables, workflowAdmissionTables } from "jive-abstract-organization/app/index.js"
 import { npmTrustPrivateTargets } from "./npmTrustSchema"
 
+// A zero-count replay must not erase how much changed in the original transaction.
+const computeMigrations = defineTable({ grants: v.number(), resources: v.number() })
+
+export const filesystemCreation = v.object({
+  status: v.literal("ready"),
+  resource: v.object({
+    id: v.string(), pool: v.string(), name: v.string(), region: v.string(), sizeGib: v.literal(50),
+    state: v.union(v.literal("creating"), v.literal("ready")),
+  }),
+})
+
+// A retained task file is the result. This receipt also records ownership across uncertain CI replies.
+const computeProofs = defineTable({
+  fixture: v.string(), filesystem: v.string(), providerName: v.string(), account: v.string(), connection: v.string(), job: v.string(),
+  region: v.string(), placementWorker: v.optional(v.string()),
+  ownership: v.union(v.literal("reserved"), v.literal("planned"), v.literal("ambiguous"), v.literal("owned")),
+  creation: v.optional(filesystemCreation),
+  allocationAttempted: v.optional(v.boolean()), absentAt: v.optional(v.number()), createdAt: v.optional(v.number()),
+  deletedAt: v.optional(v.number()),
+  task: v.optional(v.string()), worker: v.optional(v.string()), report: v.optional(v.string()),
+  verified: v.optional(v.boolean()), disabledAt: v.optional(v.number()), cleanedAt: v.optional(v.number()),
+}).index("by_allocation", ["allocationAttempted"])
+
 /** Connections, workflow resources, worker records, compute machines, proposals, comments, and workflow controls. */
-export default defineSchema({ ...repositoryAccountTables, ...resourceTables, ...dependencyTables, ...pipelineArchiveTables, ...pipelinePublicationTables, npmTrustPrivateTargets, ...workerTables, ...computeLauncherTables, ...proposalTables, ...commentTables, ...spendingLimitTables, ...workflowAdmissionTables })
+export default defineSchema({ ...repositoryAccountTables, ...resourceTables, ...dependencyTables, ...pipelineArchiveTables, ...pipelinePublicationTables, npmTrustPrivateTargets, ...workerTables, ...computeLauncherTables, computeMigrations, computeProofs, ...proposalTables, ...commentTables, ...spendingLimitTables, ...workflowAdmissionTables })

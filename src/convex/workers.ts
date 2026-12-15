@@ -1,3 +1,4 @@
+import { computeScope } from "./computeScope"
 import { makeFunctionReference } from "convex/server"
 import { workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js"
 import { comments } from "./comments"
@@ -6,11 +7,12 @@ import { organization } from "./organization"
 const internal = (name: string) => makeFunctionReference<any>(`workflows:${name}`) as any
 
 /**
- * What the organization's workers may call: today the compute workers its launcher starts (`computeLauncher.ts`), each
+ * What the organization's workers may call: today the compute workers the platform starts (`computeLauncher.ts`), each
  * with a token this server signed for that machine and its one workflow. Managed skill-sync intake adds feedback to skillRefinement.
  * `resourceCall` reaches the connector a run's declared resource is bound to, through `workflows:callResource`.
  */
 export const access: WorkerAccessInput = {
+  ...computeScope,
   organization,
   module: "workers",
   feedback: {

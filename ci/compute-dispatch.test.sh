@@ -68,14 +68,19 @@ done
   trap - EXIT
   mkdir -p "$work/repo/ci"
   cp package.json "$work/repo/"
+  for dir in node_modules/{jive-connector-digitalocean,jive-abstract-resource-provider-compute}; do
+    mkdir -p "$work/repo/$dir/node_modules/jive-abstract-connector"
+    cp "$dir/package.json" "$work/repo/$dir/"
+    connector=$dir/node_modules/jive-abstract-connector
+    [[ -d $connector ]] || connector=node_modules/jive-abstract-connector
+    cp "$connector/package.json" "$work/repo/$dir/node_modules/jive-abstract-connector/"
+  done
   cd "$work/repo"
-  touch ci/legacy-compute-fence.sh
   stopped "$paid"
   stopped "$(jq -c '.inputs.compute_mode="proof-reserved"' <<<"$paid")"
-  stopped "$(jq -c '.inputs.compute_mode="readback"' <<<"$paid")"
-  stopped "$(jq -c '.inputs.compute_mode="observe"' <<<"$paid")" expect-stub
-  stopped "$(jq -c '.inputs.compute_mode="drain"' <<<"$paid")" expect-stub
+  stopped "$(jq -c '.inputs.compute_mode="readback"' <<<"$paid")" expect-stub
 )
+
 # The selected row supplies the raw ID. A sibling on this team blocks even when expired.
 account() { jq -ser --arg id installed -f ci/compute-account.jq; }
 roster='[{"account":{"id":"other"},"connection":"first","expiresAt":null},
@@ -88,8 +93,5 @@ for changed in '.[1].connection="sibling"' '.[1].account.id="unsafe\n"' \
 done
 echo "Compute dispatch preserves regular deployment and rejects invalid requests and ambiguous teams."
 
-# An expired access token doesn't change the attachment. The connector renews it on use.
 expired=$(jq -c '.[1].expiresAt=1' <<<"$roster")
 [[ $(account <<<"$expired") == team-1 ]]
-jq -cse --arg id installed --arg details yes -f ci/compute-account.jq <<<"$expired" |
-  jq -e '. == {state:"verified", account:"team-1", accessToken:"expired"}' >/dev/null

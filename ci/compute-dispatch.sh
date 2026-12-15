@@ -20,7 +20,7 @@ case "$mode" in
   normal)
     jq -e 'all(to_entries[]; .key == "compute_mode" or (.value == ""))' <<<"$inputs" >/dev/null
     exec jive-organization cicd deploy ;;
-  observe|drain) ;;
+  readback) ;;
   *) exit 1 ;;
 esac
 
@@ -44,8 +44,22 @@ jq -e '.name == "jive-sh-organization" and .jive.organization.name == "jive-sh" 
   .jive.cicd.deploy.sequentially == true' package.json >/dev/null
 
 phase=release
-[[ -f ci/legacy-compute-fence.sh && ! -f ci/compute-check.sh ]]
-jq -e '.dependencies["jive-connector-digitalocean"] == "0.1.2"' package.json >/dev/null
+# No preliminary filesystem-only package may authorize a cutover or a paid proof.
+jq -e --arg c "$attachment" --arg p "$pool" '
+  .dependencies["@jive-sh/workflow-platform"] == "2.5.0" and
+  .dependencies["jive-abstract-organization"] == "0.27.0" and
+  .dependencies["jive-agentic-workflow-compute-check"] == "0.3.0" and
+  .dependencies["jive-abstract-resource-provider-compute"] == "0.3.0" and
+  .dependencies["jive-connector-digitalocean"] == "0.3.0" and
+  [.jive.organization.namedResources[] | select(.name == "computeCheckWorkers")] ==
+    [{provider:"compute",type:"worker",name:"computeCheckWorkers",connection:$c,instance:$p}]' package.json >/dev/null
+for package in jive-connector-digitalocean jive-abstract-resource-provider-compute; do
+  dir=node_modules/$package
+  jq -e --arg p "$package" '.name == $p and .version == "0.3.0"' "$dir/package.json" >/dev/null
+  connector=$dir/node_modules/jive-abstract-connector
+  [[ -d $connector ]] || connector=node_modules/jive-abstract-connector
+  jq -e '.name == "jive-abstract-connector" and .version == "0.11.0"' "$connector/package.json" >/dev/null
+done
 
 # Suppress CLI diagnostics and summaries before any credential-bearing command.
 summary=$GITHUB_STEP_SUMMARY
@@ -61,6 +75,7 @@ export CONVEX_DEPLOYMENT=""
 [[ ! -e .convex ]] && ! compgen -G '.env*' >/dev/null || exit 1
 jive() { timeout -k 5s 120s bun x @jive-sh/jive@0.15.1 "$@" 2>/dev/null; }
 jive login --cicd >/dev/null
+started=$SECONDS
 key=$(jive provision convex-deployment jive-sh | jq -ser '
   select(length == 1) | .[0] | select(.hosting == "managed" and .url == "https://fiery-rat-314.convex.cloud" and
     (has("adminKey") | not)) | .deployKey | select(test("^prod:fiery-rat-314[|][^[:space:][:cntrl:]]+$"))' 2>/dev/null)
@@ -79,14 +94,11 @@ fi
 jq -c 'del(.account)' <<<"$selection"
 unset selection
 export COMPUTE_CHECK_ACCOUNT COMPUTE_CHECK_APPROVED="$pool"
-# The staging verifier already strips raw histories from its aggregate receipt.
+
+source ci/compute-ci.sh
+source ci/compute-team.sh
+[[ $connection == "$attachment" ]]
+verifyProofAttachment >/dev/null
+phase=readback
 export GITHUB_STEP_SUMMARY="$summary"
-phase=migration-inventory
-bash ci/compute-migration-inventory.sh "$attachment" "$pool"
-phase=legacy-observation
-if [[ $mode == observe ]]; then
-  timeout -k 5s 300s bash ci/legacy-compute-fence.sh --before
-else
-  phase=legacy-drain
-  timeout -k 5s 450s bash ci/legacy-compute-fence.sh --require-idle
-fi
+bash ci/compute-readback.sh | tee -a "$summary"

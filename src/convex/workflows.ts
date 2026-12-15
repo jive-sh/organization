@@ -19,6 +19,7 @@ export const {
   registerOne,
   remove,
   setBudgets,
+  provisionResource,
   bindResource,
   unbindResource,
   unboundResources,
