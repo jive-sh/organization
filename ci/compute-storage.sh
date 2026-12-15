@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
+providerIdPattern='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z'
+# The owner can grant administer on this exact name before the dispatch has a run ID.
+temporaryShare=jive-compute-test/compute-check-temporary
+
 record() {
   printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$GITHUB_STEP_SUMMARY"
 }
 
 # A signed job identifies reservations. Only an explicitly complete, empty set permits the temporary path.
 chooseStorage() {
-  local plan selected name
+  local plan selected
   allocationArmed=false
   temporary=false
+  shareId=
+  inconsistent=false
   plan=$(jq -cse --arg pool "$pool" --arg account "$COMPUTE_CHECK_ACCOUNT" --arg connection "$connection" \
     --arg region "$COMPUTE_CHECK_REGION" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
     select(length == 1) | .[0] | select(.organization == "jive-sh" and .account == $account and .connection == $connection and
@@ -15,91 +21,89 @@ chooseStorage() {
       .complete == true and (.reservations | type == "array"))' <<<"$1") || return 1
   if jq -e '.reservations == []' <<<"$plan" >/dev/null; then
     [[ ${COMPUTE_CHECK_TEMPORARY:-} == "$pool" ]] || return 1
-    name=compute-check-$job
-    share="$pool/$name"
-    [[ $job =~ ^[0-9]+-[0-9]+$ && ${#name} -le 40 ]] || return 1
+    share=$temporaryShare
+    [[ $job =~ ^[0-9]+-[0-9]+$ ]] || return 1
     jq -e --arg id "$share" '.temporary.id == $id and .temporary.exclusive == true and
       (.temporary.monthCents | type == "number" and floor == . and . > 0 and . <= 750)' <<<"$plan" >/dev/null || return 1
     sizeGib=50
     temporary=true
   else
-    selected=$(jq -ce '.region as $region | .reservations | select(length == 1) | .[0] |
+    selected=$(jq -ce --arg uuid "$providerIdPattern" '.region as $region | .reservations | select(length == 1) | .[0] |
       select(.exclusive == true and .region == $region and .vpc == "default" and
         (.id | test("^jive-compute-test/[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?\\z")) and
+        (.shareId | test($uuid)) and
         (.sizeGib | type == "number" and . > 0 and floor == .))' <<<"$plan") || return 1
     share=$(jq -er .id <<<"$selected") || return 1
+    shareId=$(jq -er .shareId <<<"$selected") || return 1
     sizeGib=$(jq -er .sizeGib <<<"$selected") || return 1
   fi
   providerName=jive-${share/\//-}
 }
 
-# Read only this ID, through the authenticated repository holder on the installed connection.
+# The repository is the filesystem operator. No name-only read or delete can resolve a lost create.
+filesystemCall() {
+  local operation=$1 fields=$2 args
+  verifyProofAttachment || return 1
+  args=$(jq -ce --arg id "$share" --arg connection "${connection#*:}" --arg holder "$holder" '
+    . + {id:$id,connection:$connection,caller:{holder:$holder,organization:"jive-sh"}}' <<<"$fields") || return 1
+  convex --component computeDigitalOcean "filesystems:$operation" "$args"
+}
+
 lookupShare() {
   local args
-  verifyProofAttachment || return 1
-  args=$(jq -cn --arg id "$share" --arg connection "${connection#*:}" --arg holder "$holder" \
-    '{id:$id,connection:$connection,caller:{holder:$holder,organization:"jive-sh"}}') || return 1
-  convex --component computeDigitalOcean filesystems:get "$args" | jq -cse 'select(length == 1) | .[0]'
+  args=$(jq -cen --arg id "$shareId" --arg uuid "$providerIdPattern" 'select($id | test($uuid)) | {shareId:$id}') || return 1
+  filesystemCall getExact "$args"
 }
 
 matchesShare() {
-  jq -e --arg id "$share" --arg pool "$pool" --arg region "$COMPUTE_CHECK_REGION" --argjson size "$sizeGib" \
-    --arg status "$1" '.status == $status and .resource.id == $id and .resource.pool == $pool and
-      .resource.name == ($id | split("/")[1]) and .resource.region == $region and .resource.sizeGib == $size and
-      (.resource.state == "ready" or .resource.state == "creating")' >/dev/null
+  jq -se --arg id "$shareId" --arg region "$COMPUTE_CHECK_REGION" --arg uuid "$providerIdPattern" '
+    length == 1 and (.[0] | .status == "found" and .shareId == $id and .region == $region and
+      (.ready | type == "boolean") and (.vpcIds | type == "array" and all(.[]; test($uuid))) and
+      (if .ready then (.vpcIds | length > 0) else true end))' >/dev/null
 }
 
 readShare() {
   local reply
+  [[ $inconsistent == false ]] || return 2
   reply=$(lookupShare) || return 1
-  if ! matchesShare found <<<"$reply"; then
-    if ${temporary:-false} && jq -e '.status == "found"' <<<"$reply" >/dev/null; then inconsistent=true; fi
-    return 1
+  if ! matchesShare <<<"$reply"; then
+    inconsistent=true
+    return 2
   fi
-  [[ ${inconsistent:-false} == false ]] || return 1
-  jq -e '.resource.state == "ready"' <<<"$reply" >/dev/null
+  jq -e '.ready == true' <<<"$reply" >/dev/null || return 1
+  readyShare=$(jq -c . <<<"$reply")
 }
 
-# Enumerate the entire set this repository could mount. A grant is never evidence of exclusivity.
-mountableIds() {
+# Only signed reservation records prove exclusivity. Inventory also rules out wildcard and other-pool grants.
+proofGrants() {
   verifyProofAttachment || return 1
-  convex --component computeDigitalOcean --inline-query "
-    const id = ctx.db.normalizeId('connections','${connection#*:}')
-    const row = id && await ctx.db.get(id)
-    if (!row || row.account.id !== '$COMPUTE_CHECK_ACCOUNT') return null
-    const held = await ctx.db.query('grants').withIndex('by_connection_and_holder',
-      q => q.eq('connection',id).eq('holder','$holder')).collect()
-    const mounts = held.filter(g => g.organization === (row.shared ? 'jive-sh' : undefined) &&
-      g.resourceType === 'filesystem' && g.permission === 'mount')
-    if (mounts.some(g => g.names !== 'resource' || g.immutableId !== undefined)) return null
-    return mounts.map(g => g.instance)" |
-    jq -cse 'select(length == 1) | .[0] |
-      select(type == "array" and length > 0 and all(.[];
-        type == "string" and test("^jive-compute-test/[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?\\z"))) | unique'
+  readComputeTable grants --component computeDigitalOcean |
+    jq -ce --arg c "${connection#*:}" --arg holder "$holder" --arg pool "$pool" '
+      [.[] | select(.connection == $c and (.organization == "jive-sh" or .organization == null) and
+        (.holder == $holder or .holder == "workflow:computeMountCheck")) |
+        {holder, resourceType, permission, instance, names, immutableId}] |
+      select(all(.[]; .instance == $pool or (.instance | startswith($pool + "/"))))'
+}
+
+verifyProofGrants() {
+  proofGrants | jq -e --arg share "$share" --arg pool "$pool" --arg holder "$holder" --argjson temporary "$temporary" '
+    def run($actor): any(.[]; .holder == $actor and .resourceType == "worker" and
+      .permission == "run" and .instance == $pool and .names == "createdIn" and .immutableId == null);
+    run("workflow:computeMountCheck") and
+    any(.[]; .holder == $holder and .resourceType == "filesystem" and .permission == "administer" and
+      .instance == $share and .names == "resource" and (if $temporary then .immutableId == null else true end))' >/dev/null
 }
 
 # Another mountable ID or a declared share prevents assuming there are no eligible reservations.
 # Signed main records the rights the provider cannot prove (exclusive use and default VPC).
 reservationRecords() {
-  local ids=$1 scope=ci/compute-reservations.json records
-  if [[ -e $scope || -L $scope ]]; then
-    [[ -f $scope && ! -L $scope ]] || return 1
-    records=$(jq -cse --argjson ids "$ids" --arg c "$connection" --arg p "$pool" --arg a "$COMPUTE_CHECK_ACCOUNT" \
-      --arg r "$COMPUTE_CHECK_REGION" --arg runShare "$pool/compute-check-$job" '
-      select(length == 1) | .[0] |
-      select(.organization == "jive-sh" and .account == $a and .connection == $c and .pool == $p and
-        .region == $r and .vpc == "default" and .complete == true) |
-      .reservations | select(type == "array" and (length == 0 or
-        (length == 1 and .[0].exclusive == true and .[0].id != $runShare and
-          ($ids - [$runShare]) == [.[0].id])))' "$scope") || return 1
-    if [[ $records != '[]' ]]; then printf '%s\n' "$records"; return; fi
-  fi
-  # An eligible reservation must have an exact mount grant. Prove the only such grant is this run's.
-  jq -e --arg id "$pool/compute-check-$job" '. == [$id]' <<<"$ids" >/dev/null || return 1
-  jq -e '.jive.organization | all((.resources[], .namedResources[]);
-    (.provider != "compute" or (.type != "filesystem" and .type != "volume")) and
-    (.workflow != "computeMountCheck" or .resource != "inputs"))' package.json >/dev/null || return 1
-  printf '[]\n'
+  local scope=ci/compute-reservations.json
+  [[ -f $scope && ! -L $scope ]] || return 1
+  jq -cse --arg c "$connection" --arg p "$pool" --arg a "$COMPUTE_CHECK_ACCOUNT" '
+    select(length == 1) | .[0] |
+    select(.organization == "jive-sh" and .account == $a and .connection == $c and .pool == $p and
+      (.region | test("^[a-z]+[0-9]+\\z")) and .vpc == "default" and .complete == true and
+      (.reservations | type == "array" and length <= 1))' "$scope"
 }
 
 # Only this fixed public document is read, without a token, cookies, inherited environment or redirects.
@@ -121,32 +125,32 @@ standardPriceFromPage() {
 }
 
 selectProofStorage() {
-  local reservations cents plan
-  proofMountIds=$(mountableIds) || return 1
-  reservations=$(reservationRecords "$proofMountIds") || return 1
-  plan=$(jq -cn --arg c "$connection" --arg p "$pool" --arg a "$COMPUTE_CHECK_ACCOUNT" --arg r "$COMPUTE_CHECK_REGION" \
-    --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --argjson records "$reservations" '
-    {organization:"jive-sh",account:$a,connection:$c,pool:$p,region:$r,vpc:"default",complete:true,
-     run:$run,attempt:$attempt,reservations:$records}') || return 1
+  local cents plan
+  proofPlan=$(reservationRecords) || return 1
+  COMPUTE_CHECK_REGION=$(jq -er .region <<<"$proofPlan") || return 1
+  plan=$(jq -ce --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+    . + {run:$run,attempt:$attempt}' <<<"$proofPlan") || return 1
   unset COMPUTE_CHECK_TEMPORARY
-  if [[ $reservations == '[]' ]]; then
+  if jq -e '.reservations == []' <<<"$plan" >/dev/null; then
     [[ $COMPUTE_PROOF_MODE == proof-temporary && $job == "$GITHUB_RUN_ID-1" ]] || return 1
     cents=$(standardPrice) || return 1
-    plan=$(jq -ce --arg id "$pool/compute-check-$job" --argjson cents "$cents" '
+    plan=$(jq -ce --arg id "$temporaryShare" --argjson cents "$cents" '
       .temporary={id:$id,exclusive:true,monthCents:$cents}' <<<"$plan") || return 1
     COMPUTE_CHECK_TEMPORARY=$pool
   fi
-  chooseStorage "$plan"
+  chooseStorage "$plan" || return 1
+  if ! $temporary; then
+    readShare
+  fi
 }
 
 # Recheck under computeProof:begin. A new or withdrawn reservation stops both paths.
 verifyStorageSelection() {
   local current
-  current=$(mountableIds) || return 1
-  [[ $current == "$proofMountIds" ]] || return 1
+  current=$(reservationRecords) || return 1
+  [[ $current == "$proofPlan" ]] || return 1
   if $temporary; then
-    [[ $share == "$pool/compute-check-$job" && $COMPUTE_PROOF_MODE == proof-temporary ]] || return 1
-    jq -e --arg id "$share" '. == [$id]' <<<"$current" >/dev/null
+    [[ $share == "$temporaryShare" && $COMPUTE_PROOF_MODE == proof-temporary ]] || return 1
   else
     readShare
   fi

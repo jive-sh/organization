@@ -3,82 +3,77 @@
 # A mountless droplet uses the regional default. Creation explicitly requests that same default.
 measurePlacement() {
   local launch worker legacy observedRegion
-  launch=$(convex --inline-query "
-    const latest = await ctx.db.query('computeLaunches').withIndex('by_workflow_state',
-      q => q.eq('workflow','computeCheck').eq('state','ended')).order('desc').first()
-    if (!latest) return null
-    const legacy = latest.assignment === undefined && latest.receipt === undefined
-    return {worker:latest.worker, connection:latest.connection, holder:latest.holder, resource:latest.resource, legacy,
-      succeeded:latest.result === 'succeeded' && !latest.cleanupUnconfirmed,
-      mountless:legacy || (latest.assignment?.mount === 'computeDigitalOcean' &&
-        latest.assignment.machine.filesystems.length === 0 && latest.receipt?.pool === 'jive-compute-test' &&
-        latest.receipt.organization === 'jive-sh')}" | jq -cse --arg c "${connection#*:}" '
-    select(length == 1) | .[0] |
-    select(.connection == $c and .holder == "workflow:computeCheck" and .resource == "machines" and
-      .succeeded == true and .mountless == true and (.legacy | type == "boolean") and
-      (.worker | test("^jive-compute-test/[a-z0-9-]{1,40}\\z")))') || return 1
+  launch=$(convex computeProof:priorPlacement '{}' | jq -cse '
+    select(length == 1) | .[0] | select((.legacy | type == "boolean") and
+      (.worker | test("^jive-compute-test/[a-z0-9-]{1,40}\z")))') || return 1
   worker=$(jq -er .worker <<<"$launch") || return 1
   legacy=$(jq -r .legacy <<<"$launch") || return 1
-  # Pre-bound workers have no provider-side connection field. Their launch still pins the exact connection.
   observedRegion=$(helperRecord "${worker#*/}" | jq -ser --arg id "$worker" --arg account "$COMPUTE_CHECK_ACCOUNT" \
     --arg c "${connection#*:}" --argjson legacy "$legacy" '
     select(length == 1) | .[0] |
     select(.worker == $id and .account == $account and (.connection == $c or ($legacy and .connection == null)) and
       .caller == {holder:"workflow:computeCheck",organization:"jive-sh"} and .state == "succeeded" and .exitCode == 0 and
       (.endedAt | type == "number" and . > 0) and (.machineRemovedAt | type == "number" and . > 0)) |
-    .region | select(type == "string" and test("^[a-z]+[0-9]+\\z"))') || return 1
-  [[ -z ${COMPUTE_CHECK_REGION:-} || $COMPUTE_CHECK_REGION == "$observedRegion" ]] || return 1
-  export COMPUTE_CHECK_REGION="$observedRegion"
+    .region | select(type == "string" and test("^[a-z]+[0-9]+\z"))') || return 1
+  [[ $COMPUTE_CHECK_REGION == "$observedRegion" ]] || return 1
   placementWorker=$worker
   record "Confirmed mountless worker $worker on $connection in $COMPUTE_CHECK_REGION (regional default VPC)"
 }
 
 saveCreation() {
   local receipt
-  [[ -n ${creation:-} ]] || return 1
+  [[ -n ${creation:-} && -n $shareId ]] || return 1
   receipt=$(jq -cn --arg fixture "$fixture" --argjson creation "$creation" '{fixture:$fixture,creation:$creation}') || return 1
-  convex computeProof:allocated "$receipt" | jq -e --arg id "$share" '. == $id' >/dev/null || return 1
+  convex computeProof:allocated "$receipt" | jq -se --arg id "$shareId" '. == [$id]' >/dev/null || return 1
   owned=true
 }
 
 allocateTemporary() {
   local spec reply
-  [[ $temporary == true && $allocationArmed == false && $share == "$pool/compute-check-$job" ]] || return 1
+  [[ $temporary == true && $allocationArmed == false && $share == "$temporaryShare" && $sizeGib == 50 ]] || return 1
   creation=
   owned=false
   removalRequested=false
-  inconsistent=false
-  spec=$(jq -cn --arg pool "$pool" --arg name "${share#*/}" --arg region "$COMPUTE_CHECK_REGION" \
-    '{spec:{pool:$pool,name:$name,region:$region,sizeGib:50}}') || return 1
-  lookupShare | jq -se '. == [{status:"missing"}]' >/dev/null || return 1
-  convex computeProof:arm "$proofArgs" >/dev/null || return 1
+  spec=$(jq -cn --arg region "$COMPUTE_CHECK_REGION" '{region:$region,sizeGib:50}') || return 1
+  convex computeProof:arm "$proofArgs" | jq -se 'length == 1 and (.[0] | type == "number" and . > 0)' >/dev/null || return 1
   allocationArmed=true
-  record "Confirmed absence and armed cleanup for $fixture $share $providerName" || return 1
-  reply=$(compute create-filesystem "$spec") || return 1
-  reply=$(jq -cse 'select(length == 1) | .[0]' <<<"$reply") || return 1
-  matchesShare ready <<<"$reply" || return 1
-  creation=$reply
+  record "Armed the one 50 GiB Standard create for $fixture $share" || return 1
+  reply=$(filesystemCall createFresh "$spec") || return 1
+  creation=$(jq -cse --arg region "$COMPUTE_CHECK_REGION" --arg uuid "$providerIdPattern" '
+    select(length == 1) | .[0] | select(.status == "created" and .region == $region and
+      (.shareId | test($uuid)) and (keys == ["region","shareId","status"]))' <<<"$reply") || return 1
+  shareId=$(jq -er .shareId <<<"$creation") || return 1
   retry 3 saveCreation || return 1
-  record "Recorded creation of $share ($providerName) in $COMPUTE_CHECK_REGION, 50 GiB" || return 1
+  record "Recorded DigitalOcean share $shareId for $share in $COMPUTE_CHECK_REGION" || return 1
   retry 35 readShare
 }
 
-# Called only after disable and worker drain. A dropped create reply never authorizes a name-only delete.
+# Exact missing is evidence only after this run observed the share and recorded its removal request.
 removeTemporary() {
-  local observed args
+  local observed args reply removal
   [[ $temporary == true && $allocationArmed == true && $inconsistent == false &&
-     $share == "$pool/compute-check-$job" ]] || return 1
+     $share == "$temporaryShare" ]] || return 2
   if ! $owned; then saveCreation || return 1; fi
   observed=$(lookupShare) || return 1
-  if jq -e '.status == "found"' <<<"$observed" >/dev/null; then
-    matchesShare found <<<"$observed" || { inconsistent=true; return 1; }
-    args=$(jq -cn --arg id "$share" '{id:$id}') || return 1
+  if matchesShare <<<"$observed"; then
+    args=$(jq -cn --arg fixture "$fixture" --arg id "$shareId" '{fixture:$fixture,shareId:$id}') || return 1
+    convex computeProof:removing "$args" | jq -se 'length == 1 and (.[0] | type == "number" and . > 0)' >/dev/null || return 1
     removalRequested=true
-    compute remove-filesystem "$args" >/dev/null || true
+    args=$(jq -cn --arg id "$shareId" '{shareId:$id}') || return 1
+    if reply=$(filesystemCall removeExact "$args"); then
+      if ! jq -se '. == [{status:"removed"}] or . == [{status:"missing"}]' <<<"$reply" >/dev/null; then
+        inconsistent=true
+        return 2
+      fi
+    fi
     observed=$(lookupShare) || return 1
+    if matchesShare <<<"$observed"; then return 1; fi
   fi
-  [[ $removalRequested == true ]] || return 1
-  jq -e '. == {status:"missing"}' <<<"$observed" >/dev/null || return 1
-  proofArgs=$(jq -ce --arg removed "$share" '. + {removed:$removed}' <<<"$proofArgs") || return 1
-  record "Confirmed deletion of $share ($providerName)"
+  if ! $removalRequested || ! jq -se '. == [{status:"missing"}]' <<<"$observed" >/dev/null; then
+    inconsistent=true
+    return 2
+  fi
+  removal=$(jq -cn --arg id "$shareId" '{shareId:$id,status:"missing"}') || return 1
+  proofArgs=$(jq -ce --argjson removed "$removal" '. + {removed:$removed}' <<<"$proofArgs") || return 1
+  record "Confirmed deletion of DigitalOcean share $shareId for $share"
 }

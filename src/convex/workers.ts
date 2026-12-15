@@ -4,7 +4,7 @@ import { workerFunctions, type WorkerAccessInput } from "jive-abstract-organizat
 import { comments } from "./comments"
 import { organization } from "./organization"
 
-const internal = (name: string) => makeFunctionReference<any>(`workflows:${name}`) as any
+const internal = (name: string, module = "workflows") => makeFunctionReference<any>(`${module}:${name}`) as any
 
 /**
  * What the organization's workers may call: today the compute workers the platform starts (`computeLauncher.ts`), each
@@ -22,9 +22,9 @@ export const access: WorkerAccessInput = {
     earlierTriesFile: "earlier-tries.md",
   },
   workflows: {
-    take: internal("take"), complete: internal("complete"), fail: internal("fail"), heartbeat: internal("heartbeat"), findTasks: internal("findTasks"),
+    take: internal("take"), complete: internal("complete", "computeProof"), fail: internal("fail"), heartbeat: internal("heartbeat"), findTasks: internal("findTasks"),
     budgets: internal("budgets"), createTask: internal("createTask"), workflow: internal("workflow"), task: internal("task"),
-    callResource: internal("callResource"),
+    callResource: internal("callResource", "computeProof"),
   },
 }
 

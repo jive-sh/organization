@@ -30,10 +30,3 @@ post() {
   curl -fsS --max-time 60 -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' \
     --data "$2" "https://fiery-rat-314.convex.site/ci/$1"
 }
-# Check the mounted component, independently of the app's expected pool or CI inputs.
-verifyScope() {
-  convex --component computeDigitalOcean --inline-query '
-    return process.env["WORKER_SCOPED_POOL"] === "jive-compute-test" &&
-      process.env["WORKER_REPORT_URL"] === "https://fiery-rat-314.convex.site/connectors/compute/digitalocean/worker-report"' |
-    jq -e '. == true' >/dev/null
-}

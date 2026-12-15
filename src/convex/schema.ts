@@ -8,6 +8,19 @@ import { npmTrustPrivateTargets } from "./npmTrustSchema"
 const computeMigrations = defineTable({ grants: v.number(), resources: v.number() })
 
 export const filesystemCreation = v.object({
+  status: v.literal("created"), shareId: v.string(), region: v.string(),
+})
+export const readyProofShare = v.object({
+  status: v.literal("found"), shareId: v.string(), region: v.string(),
+  vpcIds: v.array(v.string()), ready: v.literal(true),
+})
+const proofPlacement = v.object({
+  run: v.string(), worker: v.string(), shareId: v.string(), region: v.string(),
+  assignmentIdentity: v.optional(v.string()),
+  vpcId: v.string(), dropletId: v.number(), verifiedAt: v.number(),
+})
+
+const legacyFilesystemCreation = v.object({
   status: v.literal("ready"),
   resource: v.object({
     id: v.string(), pool: v.string(), name: v.string(), region: v.string(), sizeGib: v.literal(50),
@@ -20,9 +33,13 @@ const computeProofs = defineTable({
   fixture: v.string(), filesystem: v.string(), providerName: v.string(), account: v.string(), connection: v.string(), job: v.string(),
   region: v.string(), placementWorker: v.optional(v.string()),
   ownership: v.union(v.literal("reserved"), v.literal("planned"), v.literal("ambiguous"), v.literal("owned")),
-  creation: v.optional(filesystemCreation),
-  allocationAttempted: v.optional(v.boolean()), absentAt: v.optional(v.number()), createdAt: v.optional(v.number()),
-  deletedAt: v.optional(v.number()),
+  creation: v.optional(v.union(filesystemCreation, legacyFilesystemCreation)),
+  reservedShareId: v.optional(v.string()),
+  share: v.optional(readyProofShare),
+  seedPlacement: v.optional(proofPlacement), placement: v.optional(proofPlacement), cleanupPlacement: v.optional(proofPlacement),
+  allocationAttempted: v.optional(v.boolean()), absentAt: v.optional(v.number()), armedAt: v.optional(v.number()),
+  createdAt: v.optional(v.number()), workerRemovedAt: v.optional(v.number()),
+  removalRequestedAt: v.optional(v.number()), deletedAt: v.optional(v.number()), fixtureCleanedAt: v.optional(v.number()),
   task: v.optional(v.string()), worker: v.optional(v.string()), report: v.optional(v.string()),
   verified: v.optional(v.boolean()), disabledAt: v.optional(v.number()), cleanedAt: v.optional(v.number()),
 }).index("by_allocation", ["allocationAttempted"])

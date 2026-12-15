@@ -46,16 +46,17 @@ jq -e '.name == "jive-sh-organization" and .jive.organization.name == "jive-sh" 
 phase=release
 # No preliminary filesystem-only package may authorize a cutover or a paid proof.
 jq -e --arg c "$attachment" --arg p "$pool" '
-  .dependencies["@jive-sh/workflow-platform"] == "2.5.0" and
-  .dependencies["jive-abstract-organization"] == "0.27.1" and
-  .dependencies["jive-agentic-workflow-compute-check"] == "0.3.0" and
+  .dependencies["@jive-sh/workflow-platform"] == "2.5.1" and
+  .dependencies["jive-abstract-organization"] == "0.27.2" and
+  .dependencies["jive-agentic-workflow-compute-check"] == "0.3.1" and
   .dependencies["jive-abstract-resource-provider-compute"] == "0.3.0" and
-  .dependencies["jive-connector-digitalocean"] == "0.3.0" and
+  .dependencies["jive-connector-digitalocean"] == "0.3.1" and
   [.jive.organization.namedResources[] | select(.name == "computeCheckWorkers")] ==
     [{provider:"compute",type:"worker",name:"computeCheckWorkers",connection:$c,instance:$p}]' package.json >/dev/null
 for package in jive-connector-digitalocean jive-abstract-resource-provider-compute; do
   dir=node_modules/$package
-  jq -e --arg p "$package" '.name == $p and .version == "0.3.0"' "$dir/package.json" >/dev/null
+  version=$(jq -er --arg p "$package" '.dependencies[$p]' package.json)
+  jq -e --arg p "$package" --arg v "$version" '.name == $p and .version == $v' "$dir/package.json" >/dev/null
   connector=$dir/node_modules/jive-abstract-connector
   [[ -d $connector ]] || connector=node_modules/jive-abstract-connector
   jq -e '.name == "jive-abstract-connector" and .version == "0.11.0"' "$connector/package.json" >/dev/null
