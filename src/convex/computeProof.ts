@@ -31,8 +31,6 @@ const counts = makeFunctionReference<"query", { workflow: string }, FunctionRetu
 const components = componentsGeneric()
 const runOf = components.computeMountCheck!.worker!.runOf! as ComponentApi["worker"]["runOf"]
 const registeredWorkflow = components.computeMountCheck!.workflows!.get! as ComponentApi["workflows"]["get"]
-const resourceRequirements = makeFunctionReference<"query", { workflow: string },
-  Parameters<typeof computeTakeAllowed>[0]["requirements"]>("workflows:resourceRequirements")
 const proofDefinition = workflows.find(definition => definition.name === workflow)
 const resourceOfRun = makeFunctionReference<"query">("workflows:resourceOfRun")
 const regularResourceCall = makeFunctionReference<"action">("workflows:callResource")
@@ -181,13 +179,12 @@ async function exactRun({ ctx, proof, run, step }: {
 }) {
   if (!proof.task || proof.disabledAt || proof.connection !== connection || !proof.share) throw new Error("Proof is not active")
   const { readOnly } = steps[step]
-  const [lease, active, machines, inputs, registered, requirements, preparation] = await Promise.all([
+  const [lease, active, machines, inputs, registered, preparation] = await Promise.all([
     ctx.db.query("workerRuns").withIndex("by_run", q => q.eq("run", run)).unique(),
     ctx.runQuery(runOf, { run }),
     ctx.runQuery(resourceOfRun, { workflow, step, run, resource: "machines" }),
     ctx.runQuery(resourceOfRun, { workflow, step, run, resource: "inputs" }),
     ctx.runQuery(registeredWorkflow, { workflow }),
-    ctx.runQuery(resourceRequirements, { workflow }),
     ctx.db.query("computePreparation").unique(),
   ])
   const worker = lease?.device.startsWith("compute:") ? lease.device.slice("compute:".length) : ""
@@ -216,7 +213,11 @@ async function exactRun({ ctx, proof, run, step }: {
         // The application schema includes the launcher tables alongside its own tables.
         db: ctx.db as unknown as Parameters<typeof computeTakeAllowed>[0]["db"],
         device: lease.device, workerScopedPool: preparation.workerScopedPool,
-        definition: proofDefinition, registered, requirements, steps: [{ workflow, step }],
+        definition: proofDefinition, registered, steps: [{ workflow, step }],
+        requirements: [
+          { name: "machines", status: "bound", binding: machines.bound },
+          { name: "inputs", status: "bound", binding: inputs.bound },
+        ],
       }))) {
     throw new Error("The live worker's launch assignment no longer matches the proof")
   }
