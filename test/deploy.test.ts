@@ -39,13 +39,14 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     )
     // Every function over the organization's workflows: nobody without the deployment's key reaches any.
     const names = [
-      "register", "registerOne", "remove", "setBudgets", "bindResource", "unbindResource", "unboundResources", "resourceRequirements", "createTask", "moveToFront",
+      "register", "registerOne", "remove", "setBudgets", "provisionResource", "bindResource", "unbindResource", "unboundResources", "resourceRequirements", "createTask", "moveToFront",
       "requeueTask", "setTaskFields", "task", "counts", "installedWorkflows", "tasksAt", "stepStats", "workflow", "budgets", "spendingLimit", "recordSpendingReading", "take", "complete",
       "findTasks", "prune", "stepRuns", "fail", "heartbeat", "timerTurnDue", "startSubWorkflowTasks", "subWorkflowTaskEnded", "sweepSubWorkflowTasks",
       "resourceOfRun", "callResource",
     ]
-    for (const name of names) {
-      const path = `workflows:${name}`
+    const compute = ["prepare", "prepareComponent", "wake", "launch", "worker", "claim", "settle", "launched"]
+    const proof = ["begin", "arm", "allocated", "submit", "disable", "finish"].map((name) => `computeProof:${name}`)
+    for (const path of [...proof, ...names.map((name) => `workflows:${name}`), ...compute.map((name) => `computeLauncher:${name}`)]) {
       for (const call of [
         () => newClient().query(makeFunctionReference<"query">(path), {}),
         () => newClient().mutation(makeFunctionReference<"mutation">(path), {}),
@@ -71,6 +72,10 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     }
     // Compute and site publishing answer a caller with no token only that it may not.
     expect(await newClient().action(makeFunctionReference<"action">("compute:get"), { id: "decomp/build" })).toMatchObject({ status: "refused" })
+    for (const method of ["createFilesystem", "removeFilesystem", "createVolume", "removeVolume"]) {
+      const args = method.startsWith("create") ? { spec: {} } : { id: "jive-compute-test/fixture" }
+      expect(await newClient().action(makeFunctionReference<"action">("compute:" + method), args)).toMatchObject({ status: "refused" })
+    }
     expect(await newClient().mutation(makeFunctionReference<"mutation">("pipelineSites:archiveUploadUrl"), {})).toMatchObject({ status: "refused" })
     // The CI gate's functions are public, and answer a caller with no token only that it may not.
     expect(await newClient().query(makeFunctionReference<"query">("connectors:caller"), {})).toMatchObject({ status: "refused" })
