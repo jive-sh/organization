@@ -2,17 +2,22 @@
 # Post-deployment readback. Output only aggregate counts and booleans from the authenticated deployment.
 source ci/compute-ci.sh
 [[ ${COMPUTE_CHECK_ACCOUNT:-} =~ ^[a-zA-Z0-9-]{1,80}$ ]] || exit 1
-# The proof-only installation can enable the input later. Both workflow holders already have a pool.
+# Read bindings and declarations without querying resource-use history for each machine step.
+bindings=$(readComputeTable resourceBindings)
 for workflow in computeCheck computeMountCheck; do
-  convex workflows:resourceRequirements "$(jq -cn --arg workflow "$workflow" '{workflow:$workflow}')" |
-    jq -e --arg w "$workflow" --arg c "$connection" --arg p "$pool" '
-      [.[] | select(.name == "machines" and .provider == "compute" and .type == "worker" and
-        .permissions == ["run"] and .status == "bound" and .binding.instance == $p and .binding.connection == $c)] as $workers |
-      ($workers | length) == 1 and
-      (if $w == "computeCheck" then length == 1 else
-        length == 2 and any(.[]; .name == "inputs" and .provider == "compute" and .type == "filesystem" and
-        .permissions == ["mount"] and .status == "unbound") end)' >/dev/null
+  convex workflows:workflow "$(jq -cn --arg workflow "$workflow" '{workflow:$workflow}')" |
+    jq -e --arg w "$workflow" --arg c "$connection" --arg p "$pool" --argjson bindings "$bindings" '
+      [$bindings[] | select(.workflow == $w) |
+        {resource,connection,instance,provider,type}] ==
+        [{resource:"machines",connection:$c,instance:$p,provider:"compute",type:"worker"}] and
+      .graph.resources == (
+        {machines:{provider:"compute",type:"worker",permissions:["run"]}} +
+        (if $w == "computeMountCheck" then
+          {inputs:{provider:"compute",type:"filesystem",permissions:["mount"]}}
+         else {} end)
+      )' >/dev/null
 done
+unset bindings
 app=$(convex computeLauncher:releaseReadback '{}')
 if jq -e '.scheduled == false' <<<"$app" >/dev/null; then
   schedule=$(readComputeTable computeSchedules | jq -ce '
