@@ -21,7 +21,7 @@ else
           ($selected.expiresAt != null and ($selected.expiresAt | type != "number")) then
         {state:"invalidExpiry"}
       elif $selected.expiresAt != null and $selected.expiresAt <= now * 1000 then
-        {state:"expired",account:$selected.account.id}
+        {state:"verified",account:$selected.account.id, accessToken:"expired"}
       else
         {state:"verified",account:$selected.account.id}
       end

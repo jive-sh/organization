@@ -81,35 +81,15 @@ account() { jq -ser --arg id installed -f ci/compute-account.jq; }
 roster='[{"account":{"id":"other"},"connection":"first","expiresAt":null},
   {"account":{"id":"team-1"},"connection":"installed","expiresAt":null}]'
 [[ $(account <<<"$roster") == team-1 ]]
-for changed in '.[1].connection="sibling"' '.[1].account.id="unsafe\n"' '.[1].expiresAt=1' \
+for changed in '.[1].connection="sibling"' '.[1].account.id="unsafe\n"' \
   'del(.[1].expiresAt)' '.[0].connection="installed"' '.[0].account.id="team-1" | .[0].expiresAt=1' \
   '. + [{}]' '.,.'; do
   if jq -c "$changed" <<<"$roster" | account >/dev/null; then exit 1; fi
 done
 echo "Compute dispatch preserves regular deployment and rejects invalid requests and ambiguous teams."
 
-# An attached OAuth sign-in can keep the same ID when the access token needs renewal.
-(
-  source ci/compute-account.sh
-  commands="$work/attachment-commands"
-  convex() {
-    printf '%s\n' "$3" >> "$commands"
-    case $3 in
-      connection:forOrganization) printf '%s\n' "$mockRoster" ;;
-      --inline-query) printf '%s\n' "$mockRefreshable" ;;
-      *) return 1 ;;
-    esac
-  }
-  mockRoster=$(jq -c '.[1].expiresAt=1' <<<"$roster")
-  mockRefreshable=true
-  readInstalledAccount installed | jq -e '. == {
-    state:"verified", account:"team-1", accessToken:"refreshable"
-  }' >/dev/null
-  mockRefreshable=false
-  readInstalledAccount installed | jq -e '.state == "expired"' >/dev/null
-  mockRoster=$(jq -c '.[0].account.id="team-1"' <<<"$mockRoster")
-  : > "$commands"
-  readInstalledAccount installed | jq -e '.state == "teamCount"' >/dev/null
-  [[ $(cat "$commands") == connection:forOrganization ]]
-  rm "$commands"
-)
+# An expired access token doesn't change the attachment. The connector renews it on use.
+expired=$(jq -c '.[1].expiresAt=1' <<<"$roster")
+[[ $(account <<<"$expired") == team-1 ]]
+jq -cse --arg id installed --arg details yes -f ci/compute-account.jq <<<"$expired" |
+  jq -e '. == {state:"verified", account:"team-1", accessToken:"expired"}' >/dev/null

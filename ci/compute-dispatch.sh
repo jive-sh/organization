@@ -56,7 +56,7 @@ phase=provision
 private=$(mktemp -d "$RUNNER_TEMP/compute.XXXXXXXX")
 trap 'rm -rf -- "$private"' EXIT
 export HOME="$private"
-unset CONVEX_DEPLOY_KEY CONVEX_SELF_HOSTED_ADMIN_KEY CONVEX_SELF_HOSTED_URL CONVEX_URL CONVEX_SITE_URL CONVEX_CLOUD_URL
+unset "${!CONVEX_@}"
 export CONVEX_DEPLOYMENT=""
 [[ ! -e .convex ]] && ! compgen -G '.env*' >/dev/null || exit 1
 jive() { timeout -k 5s 120s bun x @jive-sh/jive@0.15.1 "$@" 2>/dev/null; }
@@ -69,7 +69,8 @@ export CONVEX_DEPLOY_KEY="$key"
 unset key
 phase=attachment
 source ci/compute-account.sh
-convex() { timeout -k 5s 35s node_modules/.bin/convex run "$@"; }
+source ci/compute-convex.sh
+convex() { convexCli run "$@"; }
 selection=$(readInstalledAccount "${attachment#*:}")
 if ! COMPUTE_CHECK_ACCOUNT=$(jq -er 'select(.state == "verified") | .account' <<<"$selection"); then
   jq -c 'del(.account)' <<<"$selection"
@@ -80,6 +81,8 @@ unset selection
 export COMPUTE_CHECK_ACCOUNT COMPUTE_CHECK_APPROVED="$pool"
 # The staging verifier already strips raw histories from its aggregate receipt.
 export GITHUB_STEP_SUMMARY="$summary"
+phase=migration-inventory
+bash ci/compute-migration-inventory.sh "$attachment" "$pool"
 phase=legacy-observation
 if [[ $mode == observe ]]; then
   timeout -k 5s 300s bash ci/legacy-compute-fence.sh --before
