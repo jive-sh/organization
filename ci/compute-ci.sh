@@ -20,7 +20,8 @@ connection=$(jq -er --arg pool "$pool" '
    ${ACTIONS_ID_TOKEN_REQUEST_URL:-} == https://*.actions.githubusercontent.com/* &&
    -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] || exit 1
 holder=repository:$GITHUB_REPOSITORY_ID
-convex() { timeout -k 5s 35s node_modules/.bin/convex run "$@"; }
+source ci/compute-convex.sh
+convex() { convexCli run "$@"; }
 
 post() {
   local jwt

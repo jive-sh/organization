@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
+source ci/compute-account.sh
+
 # Paid CI only. Count every attachment of this team, including shared sign-ins, expired entries
 # and those with different resource selections. Never choose a connection from this roster.
 verifyProofAttachment() {
-  local account
-  account=$(convex --component computeDigitalOcean connection:forOrganization '{"organization":"jive-sh"}' |
-    jq -ser --arg id "${connection#*:}" -f ci/compute-account.jq) || return 1
-  [[ $account == "$COMPUTE_CHECK_ACCOUNT" ]]
+  readInstalledAccount "${connection#*:}" | jq -e --arg account "$COMPUTE_CHECK_ACCOUNT" '
+    .state == "verified" and .account == $account' >/dev/null
 }
 
 # The job holder keeps its existing grants. Every request uses the manifest connection.

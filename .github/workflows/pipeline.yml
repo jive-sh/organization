@@ -17,10 +17,10 @@ on:
       expected_head:
         type: string
       compute_mode:
-        description: Reserved proof reuses only. Temporary proof reuses first, then permits one Standard 50 GiB share up to $7.50.
+        description: Deploy the organization or read back the deployed compute binding.
         type: choice
         default: normal
-        options: [normal, observe, drain, readback, proof-reserved, proof-temporary]
+        options: [normal, readback]
       compute_head:
         description: Reviewed full main SHA for verification (keep expected_head empty)
         type: string

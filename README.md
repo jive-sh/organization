@@ -124,15 +124,12 @@ workers. Its intake and worker token routes remain unchanged. `commandDocMainten
    The 0.2.0 filesystem releases lack the bound worker operations. Before deployment verify the signed
    connector abstract 0.11.0, compute provider 0.3.0 and DigitalOcean 0.3.0 in that order, update the
    pins and lockfiles, and repeat the combined checks with those packages.
-2. Use the signed legacy staging revision to close `computeLauncher:recordStart` for
-   `jive-compute-test`. From that revision run `bash ci/legacy-compute-fence.sh --before`,
-   deploy the fence through the Production pipeline, then run
-   `bash ci/legacy-compute-fence.sh --require-idle` immediately before this upgrade. Keep releases
-   serialized and the selected attachment stable. Require the staging receipt for both the workflow
-   and the manual check. Ambiguous rows, an active reservation, a missing removal confirmation or
-   queued or running tasks stop the swap. Keep existing grants until cleanup completes.
-   `ci/compute-quiescence.sh` alone only observes state. To abandon the swap before migration,
-   revert just the staging change and verify `--before` from the saved staging checkout.
+2. Dispatch `observe` on the verified legacy staging revision using its full commit SHA and
+   `jive-compute-test`. Wait for the queue to finish, then dispatch `normal` on that revision
+   to close `computeLauncher:recordStart` for the pool. Dispatch `drain` immediately before the
+   upgrade. The receipt must cover the workflow and manual-check launches and confirm worker
+   removal. Keep the existing attachment and grants through cleanup. To abort before migration,
+   revert the fence and deploy the legacy revision through the same workflow.
 3. Replace the staging revision directly, removing its fence and scripts in the same deployment.
    Retain the connector mount and connection ID, launch history, worker records and signing key.
    This removes the application cron. An old worker can heartbeat and finish
@@ -145,7 +142,7 @@ workers. Its intake and worker token routes remain unchanged. `commandDocMainten
    The same transaction renames legacy bindings and holds starts. The deployer then provisions any declared
    resources, binds them, registers workflows and calls prepare with `activate: true`. Activation and
    scheduling the recurring wake commit together. Repeated activation retains a pending wake.
-   Keep releases serialized through `bash ci/compute-readback.sh`. Check the mounted pool and report URL,
+   Keep releases serialized through the final revision’s `readback` dispatch. It checks the mounted pool and report URL,
    activation, scheduled wake, aggregate migration receipts (including replays), remaining legacy grants,
    selections and bindings. Retry incomplete preparation before activation.
 5. After migration, keep the legacy launcher out of service. Recover with a compatible platform
@@ -154,10 +151,10 @@ workers. Its intake and worker token routes remain unchanged. `commandDocMainten
 
 ### Opt-in acceptance on a read-only filesystem
 
-Dispatch the existing Production workflow on `main` with the candidate's full SHA as
-`compute_head` and `jive-compute-test` as `compute_approval`. Choose `proof-reserved` to use an
-exclusive reservation or `proof-temporary` to permit one temporary share if no reservation is
-eligible. Both modes prefer a verified reservation. The proof runs separately from deployment.
+Production exposes `readback` for the installed bindings and migration counters. The read-only
+NFS fixture stays in CI until the connector can prove fresh share creation, exact-ID cleanup
+and placement on the test worker's VPC. The fixture reuses an exclusive reservation when available.
+It allows one temporary 50 GiB Standard share, up to $7.50, only if no reservation qualifies.
 
 The signed job obtains a short-lived Convex deploy key, checks the exact installed connection,
 and measures the DigitalOcean team and region. It checks the deployed worker scope and reads the
