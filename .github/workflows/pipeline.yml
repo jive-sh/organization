@@ -25,7 +25,7 @@ on:
         description: Reviewed full main SHA for verification (keep expected_head empty)
         type: string
       compute_team:
-        description: Approved DigitalOcean team ID on the installed connection
+        description: Optional expected team ID (the job measures the installed connection)
         type: string
       compute_region:
         description: Approved regional default VPC region (proof only)
@@ -34,7 +34,7 @@ on:
         description: Complete nonsecret reservation and placement record (proof only)
         type: string
       compute_approval:
-        description: Type jive-compute-test to approve verification of fiery-rat-314
+        description: Verification pool, jive-compute-test
         type: string
       compute_cleanup_run:
         description: Reviewed successful final scoped cleanup CI run ID (proof only)
