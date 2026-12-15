@@ -324,11 +324,15 @@ test("only the live pinned run can rendezvous before writing, verifying, or clea
   const task = await t.mutation(submit, submission)
 
   async function start(step: string) {
+    // One scheduler turn clears the previous machine before the next may reserve the slot.
+    await t.mutation(claim, { workflow, refreshOnly: true })
+    await t.finishAllScheduledFunctions(() => {})
     await t.mutation(claim, { workflow })
     await t.finishAllScheduledFunctions(() => {})
+    // A provider can deliver the worker before the next observation transitions it to running.
     const row = await t.run(ctx => ctx.db.query("computeLaunches").withIndex("by_workflow_state",
-      q => q.eq("workflow", workflow).eq("state", "running")).unique())
-    if (!row?.assignment?.identity) throw new Error("Missing pinned launch identity")
+      q => q.eq("workflow", workflow).eq("state", "starting")).unique())
+    if (!row?.assignment?.identity || row.awaitingCreate) throw new Error("Missing dispatched launch identity")
     expect(row.assignment.machine.filesystems).toHaveLength(1)
     expect(row.assignment.machine.filesystems[0]).not.toHaveProperty("immutableId")
     const signed = machine(t, row.worker)
