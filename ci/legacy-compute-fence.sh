@@ -19,9 +19,8 @@ jq -e --arg id "$id" --arg pool "$pool" '
     {workflow:"computeCheck",resource:"machines",connection:("computeDigitalOcean:" + $id),instance:$pool}
   ]' package.json >/dev/null
 
-unset CONVEX_SELF_HOSTED_URL CONVEX_SELF_HOSTED_ADMIN_KEY
-export CONVEX_DEPLOYMENT=""
-convex() { timeout -k 5s 35s node_modules/.bin/convex "$@"; }
+source ci/compute-convex.sh
+convex() { convexCli "$@"; }
 convex function-spec | jq -e --arg mode "$mode" '
   def named($name; $kind): [.functions[] | select(.functionType == $kind and .visibility.kind == "internal" and
     (.identifier | sub("\\.js:"; ":")) == ("computeLauncher:" + $name))] | length;
@@ -45,11 +44,8 @@ snapshot() {
   convex run computeLauncher:plans '{}' || return 1
   if [[ $mode == --require-idle ]]; then
     convex run computeLauncher:legacyFence '{}' || return 1
-    convex run --component computeDigitalOcean --inline-query '
-      const rows = await ctx.db.query("workers").withIndex("by_organization_and_worker", q =>
-        q.eq("organization", "jive-sh").gte("worker", "jive-compute-test/").lt("worker", "jive-compute-test0")).collect()
-      return rows.map(({ worker, account, caller, state, endedAt, machineRemovedAt }) =>
-        ({ worker, account, caller, state, endedAt, machineRemovedAt }))' || return 1
+    convex run --component computeDigitalOcean records:inPool '{"organization":"jive-sh","pool":"jive-compute-test"}' |
+      jq -ce 'map({worker,account,caller,state,endedAt,machineRemovedAt})' || return 1
   fi
   attachment || return 1
 }
