@@ -42,9 +42,9 @@ const proofWorker = new RegExp("^" + pool + "/[a-z0-9-]{1,40}$")
 type Proof = Model["computeProofs"]["document"]
 const proofStep = v.union(v.literal("seedInputs"), v.literal("onMountedMachine"), v.literal("cleanupInputs"))
 const steps = {
-  seedInputs: { receipt: "seedPlacement", end: "seeded", readOnly: false },
-  onMountedMachine: { receipt: "placement", end: "checked", readOnly: true },
-  cleanupInputs: { receipt: "cleanupPlacement", end: "cleaned", readOnly: false },
+  seedInputs: { receipt: "seedPlacement", ends: ["seeded", "partial"], readOnly: false },
+  onMountedMachine: { receipt: "placement", ends: ["checked"], readOnly: true },
+  cleanupInputs: { receipt: "cleanupPlacement", ends: ["cleaned", "cleanedAfterFailure"], readOnly: false },
 } as const
 const isProofStep = (step: string): step is keyof typeof steps => Object.hasOwn(steps, step)
 const placementRequest = { run: v.string(), step: proofStep }
@@ -179,9 +179,10 @@ async function exactRun({ ctx, proof, run, step }: {
 }) {
   if (!proof.task || proof.disabledAt || proof.connection !== connection || !proof.share) throw new Error("Proof is not active")
   const { readOnly } = steps[step]
-  const [lease, active, machines, inputs, registered, preparation] = await Promise.all([
+  const [lease, active, task, machines, inputs, registered, preparation] = await Promise.all([
     ctx.db.query("workerRuns").withIndex("by_run", q => q.eq("run", run)).unique(),
     ctx.runQuery(runOf, { run }),
+    ctx.runQuery(taskOf, { workflow, task: proof.task }),
     ctx.runQuery(resourceOfRun, { workflow, step, run, resource: "machines" }),
     ctx.runQuery(resourceOfRun, { workflow, step, run, resource: "inputs" }),
     ctx.runQuery(registeredWorkflow, { workflow }),
@@ -189,6 +190,7 @@ async function exactRun({ ctx, proof, run, step }: {
   ])
   const worker = lease?.device.startsWith("compute:") ? lease.device.slice("compute:".length) : ""
   if (lease?.workflow !== workflow || lease.task !== proof.task || lease.step !== step || !proofWorker.test(worker) ||
+      !task || task.fields.fixture !== proof.fixture || task.fields.requestedBy !== proof.job ||
       active?.workflow !== workflow || active.step !== step || active.task !== proof.task || active.status !== "running" ||
       machines.status !== "bound" || machines.bound.connection !== proof.connection || machines.bound.instance !== pool ||
       machines.bound.provider !== "compute" || machines.bound.type !== "worker" ||
@@ -305,9 +307,14 @@ export const complete = internalMutation({
           throw new Error("This run does not belong to the proof")
         }
       } else if (!proof || proof.disabledAt ||
-          (args.endState !== "failed" && (args.endState !== expected.end || !receipt || receipt.run !== args.run ||
+          (args.endState !== "failed" && (!expected.ends.some(end => end === args.endState) || !receipt || receipt.run !== args.run ||
             "compute:" + receipt.worker !== lease.device))) {
         throw new Error("This proof run has no matching placement receipt")
+      } else if (lease.step === "cleanupInputs" && args.endState !== "failed") {
+        const task = await ctx.runQuery(taskOf, { workflow, task: lease.task })
+        const checked = task?.stepRuns.some(step => step.step === "onMountedMachine" && step.status === "ended" &&
+          step.endState === "checked" && step.worker === "compute:" + proof.placement?.worker)
+        if (!task || (args.endState === "cleaned") !== checked) throw new Error("Cleanup cannot change the proof verdict")
       }
     }
     await ctx.runMutation(regularComplete, args)
@@ -376,15 +383,18 @@ export const disable = internalMutation({
         cleaner ? ctx.db.query("computeLaunches").withIndex("by_worker", q => q.eq("worker", cleaner.worker)).unique() : null,
       ])
       const cleanupRun = task?.stepRuns.find(step => step.step === "cleanupInputs" && step.status === "ended" &&
-        step.endState === "cleaned" && step.worker === "compute:" + cleaner?.worker)
-      const fixtureCleanedAt = cleaner?.assignmentIdentity && cleaner.shareId === shareIdOf(proof) &&
+        step.worker === "compute:" + cleaner?.worker &&
+        ((step.endState === "cleaned" && task.endedAs === "checked") ||
+          (step.endState === "cleanedAfterFailure" && task.endedAs === "failed")))
+      const fixtureCleanedAt = task !== null && task.fields.fixture === fixture && task.fields.requestedBy === proof.job &&
+        cleaner?.assignmentIdentity && cleaner.shareId === shareIdOf(proof) &&
         cleanedRun?.status === "ended" && cleanedRun.step === "cleanupInputs" && cleanedRun.task === proof.task &&
         cleanupLaunch?.assignment?.identity === cleaner.assignmentIdentity ? cleanupRun?.endedAt : undefined
       const verified = fixtureCleanedAt !== undefined && placement !== undefined && placement.worker === worker &&
         placement.assignmentIdentity !== undefined && launch?.assignment?.identity === placement.assignmentIdentity &&
         mountedRun?.status === "ended" && mountedRun.step === "onMountedMachine" && mountedRun.task === proof.task &&
         placement.shareId === shareIdOf(proof) &&
-        task?.endedAs === "checked" && task.fields.fixture === fixture && task.fields.requestedBy === proof.job &&
+        task?.endedAs === "checked" &&
         run?.worker === "compute:" + task.fields.machine && report !== undefined &&
         launch?.workflow === workflow && launch.holder === "workflow:" + workflow && launch.step === "onMountedMachine" &&
         launch.assignment?.mount + ":" + launch.connection === proof.connection && launch.resource === "machines" &&

@@ -316,7 +316,12 @@ test("normal requests still launch without storage after a lost proof submission
     .toMatchObject({ task: { id: task } })
 })
 
-test("only the live pinned run can rendezvous before writing, verifying, or cleaning the fixture", async () => {
+test.each([
+  { outcome: "checked" },
+  { outcome: "partial seed" },
+  { outcome: "failed probe" },
+  { outcome: "failed cleanup" },
+])("only the live pinned run can rendezvous before writing, verifying, or cleaning the fixture ($outcome)", async ({ outcome }) => {
   const grants: string[][] = []
   const t = await fixture(false, [localConnection], grants)
   await t.mutation(component.workflows.register, registration)
@@ -364,8 +369,41 @@ test("only the live pinned run can rendezvous before writing, verifying, or clea
     await ctx.db.patch(proof._id, { share: { ...submission.share, status: "found", ready: true } })
   })
   expect(await seed.signed.action(resourceCall, { ...place, run: seed.run })).toEqual({ status: "verified" })
-  await seed.signed.mutation(complete, { workflow, run: seed.run, endState: "seeded" })
+  const partial = outcome === "partial seed"
+  await seed.signed.mutation(complete, { workflow, run: seed.run, endState: partial ? "partial" : "seeded" })
   await expect(seed.signed.action(resourceCall, { ...place, run: seed.run })).rejects.toThrow()
+
+  if (outcome !== "checked") {
+    const fail = makeFunctionReference<"mutation">("workers:fail")
+    const probe = partial ? undefined : await start("onMountedMachine")
+    if (probe) {
+      await probe.signed.action(resourceCall, { ...place, run: probe.run })
+      await probe.signed.mutation(fail, { workflow, run: probe.run, error: "Unexpected contents" })
+    }
+    const cleaner = await start("cleanupInputs")
+    const cleaned = { workflow, run: cleaner.run, endState: "cleanedAfterFailure" }
+    await expect(cleaner.signed.mutation(complete, cleaned)).rejects.toThrow("placement receipt")
+    await t.run(ctx => ctx.db.patch(proof._id, { job: other.job }))
+    await expect(cleaner.signed.action(resourceCall, { ...place, run: cleaner.run })).rejects.toThrow("pinned proof bindings")
+    await t.run(ctx => ctx.db.patch(proof._id, { job: plan.job }))
+    expect(await cleaner.signed.action(resourceCall, { ...place, run: cleaner.run })).toEqual({ status: "verified" })
+    await expect(cleaner.signed.mutation(complete, { ...cleaned, endState: "cleaned" })).rejects.toThrow("verdict")
+    const fixtureCleaned = outcome !== "failed cleanup"
+    if (fixtureCleaned) await cleaner.signed.mutation(complete, cleaned)
+    else await cleaner.signed.mutation(fail, { workflow, run: cleaner.run, error: "Unknown fixture owner" })
+    expect((await t.query(component.tasks.get, { task }))?.endedAs).toBe("failed")
+    await t.mutation(claim, { workflow })
+    await t.finishAllScheduledFunctions(() => {})
+    expect(await t.mutation(disable, owner)).toEqual({
+      disabled: true, verified: false, fixtureCleaned, placedWorker: probe?.row.worker ?? null,
+    })
+    const receipt = { ...owner, preserved: reservedShareId,
+      ...(probe ? { drained: { worker: probe.row.worker, machineRemovedAt: Date.now() } } : {}) }
+    if (fixtureCleaned) await t.mutation(finish, receipt)
+    else await expect(t.mutation(finish, receipt)).rejects.toThrow("reservation cleanup")
+    expect(grants).toEqual([["run"], ["mount", "run"], ["run"]])
+    return
+  }
 
   const probe = await start("onMountedMachine")
   t.placement.available = false
@@ -433,7 +471,6 @@ test("a retained worker finishes only its existing run and occupies its slot unt
   const run = taken.run
   await t.run((ctx) => ctx.db.insert("workerRuns", { run, task, device, workflow, step: "onMountedMachine", takenAt: Date.now() }))
   await t.mutation(component.workflows.register, registration)
-  await t.mutation(component.tasks.create, { workflow, event: "request", fields: { fixture: "proof-0123456789abcdef0123456789abcdef" } })
   const demand = () => t.run(async (ctx) => {
     const retained = await ctx.db.get(row)
     const live = retained?.state === "ended" ? [] : [{ worker: id, resource }]
@@ -443,13 +480,25 @@ test("a retained worker finishes only its existing run and occupies its slot unt
   expect(await t.mutation(claim, { workflow })).toMatchObject({ started: [], refreshed: 0 })
   await legacy.mutation(makeFunctionReference<"mutation">("workers:heartbeat"), { workflow, run, leaseMs })
   await legacy.mutation(makeFunctionReference<"mutation">("workers:complete"), { workflow, run, endState: "checked" })
-  expect((await t.query(component.tasks.get, { task }))?.endedAs).toBe("checked")
-  expect(await legacy.mutation(take, { steps, leaseMs, worker: "spoof" })).toBeNull()
+  const transitioned = await t.query(component.tasks.get, { task })
+  expect(transitioned?.stepRuns).toMatchObject([{ step: "onMountedMachine", worker: device, status: "ended", endState: "checked" }])
+  expect(transitioned?.endedAs).toBeUndefined()
+  expect(transitioned?.places).toMatchObject([{ place: "line:step.onMountedMachine.checked>step.cleanupInputs" }])
+  const cleanup = [{ workflow, step: "cleanupInputs" }]
+  expect(await legacy.mutation(take, { steps: cleanup, leaseMs, worker: "spoof" })).toBeNull()
   expect(await demand()).toMatchObject({ start: [], drain: [id] })
   expect(await t.mutation(claim, { workflow })).toMatchObject({ started: [], refreshed: 0 })
   expect(t.lifecycle).toEqual([])
   await t.run((ctx) => ctx.db.patch(row, { state: "ended", endedAt: Date.now() }))
-  await expect(legacy.mutation(take, { steps, leaseMs })).rejects.toThrow()
+  await expect(legacy.mutation(take, { steps: cleanup, leaseMs })).rejects.toThrow()
+  expect(await demand()).toMatchObject({ start: ["cleanupInputs"], drain: [] })
+  // The synthetic old task has no proof owner. Fail its pending cleanup without touching a filesystem.
+  const pending = await t.mutation(component.worker.take, { worker: "synthetic", steps: cleanup, leaseMs })
+  if (!pending || pending.task.id !== task) throw new Error("Missing legacy cleanup")
+  await t.mutation(component.worker.fail, { run: pending.run, error: "No proof owner" })
+  expect((await t.query(component.tasks.get, { task }))?.endedAs).toBe("failed")
+  await t.mutation(component.tasks.create, { workflow, event: "request", fields: { fixture: other.fixture, requestedBy: other.job } })
+  await expect(legacy.mutation(take, { steps: [{ workflow, step: "seedInputs" }], leaseMs })).rejects.toThrow()
   expect(await demand()).toMatchObject({ start: ["seedInputs"], drain: [] })
   await t.mutation(claim, { workflow })
   await t.finishAllScheduledFunctions(() => {})
