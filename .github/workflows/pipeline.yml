@@ -2,7 +2,8 @@ name: CI/CD Pipeline
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}${{ (inputs.package != '' || inputs.version != '' || inputs.expected_head != '') && format('-prepare-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  # Serialize legacy observations and the next main push. Keep the normal main concurrency group.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 on:
   pull_request:
@@ -15,6 +16,17 @@ on:
         type: string
       expected_head:
         type: string
+      compute_mode:
+        description: Normal deployment or manual legacy observation and drain
+        type: choice
+        default: normal
+        options: [normal, observe, drain]
+      compute_head:
+        description: Reviewed full main SHA for verification (keep expected_head empty)
+        type: string
+      compute_approval:
+        description: Verification pool, jive-compute-test
+        type: string
 
 # A reusable workflow can only reduce the caller's permissions, never raise them. The deploy job needs
 # id-token:write for trusted publishing, so the caller grants it here; without it GitHub rejects the
@@ -26,6 +38,13 @@ permissions:
 jobs:
   pipeline:
     name: Pipeline
+    # A compute run must never take the dependency-preparation route or its independent lock.
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      (inputs.compute_mode == 'normal' && !inputs.compute_head && !inputs.compute_approval) ||
+      (inputs.compute_mode != 'normal' && github.repository == 'jive-sh/organization' &&
+       github.repository_id == '1477074706' && github.ref == 'refs/heads/main' &&
+       github.sha == inputs.compute_head && !inputs.package && !inputs.version && !inputs.expected_head)
     uses: jive-sh/jive/.github/workflows/reusable-pipeline.yml@main
     with:
       package: ${{ inputs.package || '' }}

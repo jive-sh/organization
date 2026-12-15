@@ -3,7 +3,7 @@
   "license": "MIT",
   "name": "jive-sh-organization",
   "description": "The jive-sh organization: its Convex server, which installs its connectors and workflows, deployed to the organization's Convex server on Jive.",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -30,10 +30,10 @@
   "scripts": {
     "jive:cicd:get-config": "jive-organization cicd get-config",
     "jive:cicd:build": "jive-organization cicd build",
-    "jive:cicd:audit": "jive-organization cicd audit",
+    "jive:cicd:audit": "jive-organization cicd audit && bun test test/legacy-compute-fence.test.ts && bash ci/legacy-compute-fence.test.sh && bash ci/compute-dispatch.test.sh",
     "jive:cicd:deploy:plan": "jive-organization cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-organization cicd upload-artifacts",
-    "jive:cicd:deploy": "jive-organization cicd deploy",
+    "jive:cicd:deploy": "bash ci/compute-dispatch.sh",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test test"
   },

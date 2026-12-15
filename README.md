@@ -93,6 +93,38 @@ or the organization runs it (self-hosted), as the organization chose when it was
   The manifest's `npmProvisionOnUnprotectedRef` permits jive-sh repositories without branch protection to use this
   operation from the signed shared deploy workflow on `main`.
 
+## Drain the legacy compute launcher
+
+This staging release closes `jive-compute-test` at the internal mutation
+`computeLauncher:recordStart`. The cron and manual check both await it before changing grants or
+creating a worker. A turn that already planned a start receives `LegacyComputeStartFenced` there.
+A reservation committed earlier remains visible. The original cron, report route, tokens, deadlines
+and removal handlers keep working. Leave the existing connection and its grants in place.
+
+Use the existing Production workflow on `main`. Its verification modes look up the DigitalOcean
+team from the installed attachment. The Jive provisioner supplies a short-lived Convex deploy key
+to the job.
+
+1. Run the GitHub audit on the staging revision. It covers both reservation shapes, the manual
+   action, another pool, completion, and synthetic readback.
+2. Dispatch `observe` with the full staging commit as `compute_head` and `jive-compute-test` as
+   `compute_approval`. It reads the current binding and verifies the exact attachment
+   `computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`. Let queued tasks finish.
+3. Dispatch `normal` to deploy the fence. This stage retains DigitalOcean 0.1.2, the legacy
+   bindings, and the current workflow releases.
+4. Dispatch `drain` with the same commit and approval. The job requires two matching reads of the
+   fenced pool, empty queue, no live launch, and confirmed machine removal. It reads records
+   without calling worker actions.
+5. Keep the fence in place until the final release takes over. Repeat `drain` before deploying it.
+   If tasks arrived after the fence closed, reopen the legacy launcher and drain them before
+   retrying the cutover.
+
+To reopen before the platform swap, revert only the staging change on the current legacy revision
+and redeploy through the same pipeline. From the saved staging checkout repeat `--before` to verify
+the original binding and reservation path and the absence of `legacyFence`. A failed or interrupted
+deploy may already have pushed code. Check the deployed functions before retrying. After component
+migration, use the platform release's recovery procedure instead.
+
 ## Tests
 
 `bun test test` runs against the anonymous local deployment `convex dev` writes to `.env.local`, and refuses any other.
