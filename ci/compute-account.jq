@@ -21,12 +21,12 @@ else
           ($selected.expiresAt != null and ($selected.expiresAt | type != "number")) then
         {state:"invalidExpiry"}
       elif $selected.expiresAt != null and $selected.expiresAt <= now * 1000 then
-        {state:"expired"}
+        {state:"expired",account:$selected.account.id}
       else
         {state:"verified",account:$selected.account.id}
       end
     end
   end
 end |
-if $ARGS.named.diagnostic == "yes" then del(.account)
+if $ARGS.named.details == "yes" then .
 else select(.state == "verified") | .account end

@@ -68,16 +68,15 @@ printf '::add-mask::%s\n' "${key//%/%25}"
 export CONVEX_DEPLOY_KEY="$key"
 unset key
 phase=attachment
-if ! roster=$(timeout -k 5s 35s node_modules/.bin/convex run --component computeDigitalOcean \
-  connection:forOrganization '{"organization":"jive-sh"}'); then
-  echo '::error::Cannot read the installed DigitalOcean attachment roster.'
+source ci/compute-account.sh
+convex() { timeout -k 5s 35s node_modules/.bin/convex run "$@"; }
+selection=$(readInstalledAccount "${attachment#*:}")
+if ! COMPUTE_CHECK_ACCOUNT=$(jq -er 'select(.state == "verified") | .account' <<<"$selection"); then
+  jq -c 'del(.account)' <<<"$selection"
   exit 1
 fi
-if ! COMPUTE_CHECK_ACCOUNT=$(jq -ser --arg id "${attachment#*:}" -f ci/compute-account.jq <<<"$roster"); then
-  jq -cs --arg id "${attachment#*:}" --arg diagnostic yes -f ci/compute-account.jq <<<"$roster"
-  exit 1
-fi
-unset roster
+jq -c 'del(.account)' <<<"$selection"
+unset selection
 export COMPUTE_CHECK_ACCOUNT COMPUTE_CHECK_APPROVED="$pool"
 # The staging verifier already strips raw histories from its aggregate receipt.
 export GITHUB_STEP_SUMMARY="$summary"

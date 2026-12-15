@@ -87,3 +87,29 @@ for changed in '.[1].connection="sibling"' '.[1].account.id="unsafe\n"' '.[1].ex
   if jq -c "$changed" <<<"$roster" | account >/dev/null; then exit 1; fi
 done
 echo "Compute dispatch preserves regular deployment and rejects invalid requests and ambiguous teams."
+
+# An attached OAuth sign-in can keep the same ID when the access token needs renewal.
+(
+  source ci/compute-account.sh
+  commands="$work/attachment-commands"
+  convex() {
+    printf '%s\n' "$3" >> "$commands"
+    case $3 in
+      connection:forOrganization) printf '%s\n' "$roster" ;;
+      --inline-query) printf '%s\n' "$refreshable" ;;
+      *) return 1 ;;
+    esac
+  }
+  roster=$(jq -c '.[1].expiresAt=1' <<<"$roster")
+  refreshable=true
+  readInstalledAccount installed | jq -e '. == {
+    state:"verified", account:"team-1", accessToken:"refreshable"
+  }' >/dev/null
+  refreshable=false
+  readInstalledAccount installed | jq -e '.state == "expired"' >/dev/null
+  roster=$(jq -c '.[0].account.id="team-1"' <<<"$roster")
+  : > "$commands"
+  readInstalledAccount installed | jq -e '.state == "teamCount"' >/dev/null
+  [[ $(cat "$commands") == connection:forOrganization ]]
+  rm "$commands"
+)
