@@ -65,6 +65,13 @@
           "provider": "compute",
           "name": "computeCheckWorkers",
           "type": "worker"
+        },
+        {
+          "workflow": "computeMountCheck",
+          "resource": "machines",
+          "provider": "compute",
+          "name": "computeCheckWorkers",
+          "type": "worker"
         }
       ],
       "namedResources": [

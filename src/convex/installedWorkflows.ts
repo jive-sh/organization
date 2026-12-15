@@ -22,7 +22,7 @@ function fromInstalledPackage(definition: Workflow.WorkflowDefinition<any, any>,
  */
 export const workflows: ReadonlyArray<Workflow.WorkflowDefinition<any, any>> = [
   fromInstalledPackage(computeCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
-  // No standing grants or bindings. Only the acceptance job enables this queue.
+  // The manifest binds the worker pool. The proof stays idle without its filesystem.
   fromInstalledPackage(computeMountCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
   fromInstalledPackage(commentAnswering, "jive-agentic-workflow-comment-answering", "https://github.com/jive-sh/jive-agentic-workflow-comment-answering"),
   fromInstalledPackage(skillRefinement, "jive-agentic-workflow-skill-refinement", "https://github.com/jive-sh/jive-agentic-workflow-skill-refinement"),

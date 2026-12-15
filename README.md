@@ -64,9 +64,10 @@ or the organization runs it (self-hosted), as the organization chose when it was
   one of jive-sh's repositories, or a person Jive signed a token for, calls on its connectors (`connectors:call`,
   `connectors:issue`, an owner's `connectors:allow`). `compute.ts` runs DigitalOcean workers and filesystems (`compute:run`,
   `get`, `remove`, `createFilesystem`, `removeFilesystem`, an owner's `allow`), and `http.ts` takes each worker's report at
-  `/connectors/compute/digitalocean/worker-report`.
-- The workflow platform starts workers through the existing `computeDigitalOcean` connector. The single minute
-  schedule calls `computeLauncher:launch`. The app supplies the installed workflows, bindings and
+  `/connectors/compute/digitalocean/worker-report`. Existing member actions `compute:createVolume` and
+  `compute:removeVolume` and their CI aliases retain the same caller checks. Workflows get only their declared bindings.
+- The workflow platform starts workers through the existing `computeDigitalOcean` connector. On activation,
+  the platform schedules `computeLauncher:wake` once per minute. Each wake starts a launch turn and schedules the next wake. The app supplies the installed workflows, bindings and
   token issuer. The platform records each launch in `computeLaunches`, counts live workers against the workflow’s limits,
   and reconciles their state and removal through the connector. Each worker calls `workers.ts` with a token
   signed for that worker and its workflow. The organization keeps the signing key in `WORKER_SIGNING_KEY`,
@@ -91,14 +92,21 @@ or the organization runs it (self-hosted), as the organization chose when it was
 
 ## Compute check
 
-The release manifest binds only `computeCheck.machines` to the `jive-compute-test` pool on
+The release manifest binds `computeCheck.machines` and `computeMountCheck.machines` to the same named
+`computeCheckWorkers` pool, `jive-compute-test`, on
 `computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`. The workflow declares its command, internet
 access, one CPU, 1 GiB of memory, a 600-second deadline, at most one worker and `filesystems: []`.
 An ordinary `request` with empty fields runs `computeCheck › onMachine` and retains `machine.json`.
 Deploying this manifest creates no storage.
 
-The separate `computeMountCheck` queue has its own holder and starts unbound. Its two resources appear
-as unbound between proofs. Only a proof needs a filesystem. The normal queue remains available during
+Each workflow declares only `run` on its worker pool. Its holder can start, inspect and remove its own
+workers through `createBound`, `getBound` and `removeBound`. The installation supplies the pool ID,
+connection and caller. The platform never grants access to an individual machine or chooses another
+connection. The standalone launcher check has been removed. Use an ordinary `computeCheck` task.
+
+The separate `computeMountCheck` queue has its own holder. Its `inputs` filesystem remains unbound
+between proofs. A proof-only installation supplies the direct binding for that input on the same
+connection. The workflow declares only `mount` on it. The normal queue remains available during
 proof setup, execution, cleanup and recovery.
 
 The previous installation used the launcher only for `computeCheck`. `skillRefinement` uses managed
@@ -110,14 +118,18 @@ workers. Its intake and worker token routes remain unchanged. `commandDocMainten
 1. Run the two package audits in GitHub CI with the same candidate packages. The organization audit includes
    `test/compute-cutover.test.ts` and `ci/compute-proof.test.sh`. They use a synthetic queue, connector and
    storage responses. Require the connector's foreign-pool controls and the combined candidate checks to pass.
-   Install signed releases and refresh the lockfiles before deployment.
+   The 0.2.0 filesystem releases lack the bound worker operations. Before deployment verify the signed
+   connector abstract 0.11.0, compute provider 0.3.0 and DigitalOcean 0.3.0 in that order, update the
+   pins and lockfiles, and repeat the combined checks with those packages.
 2. In a trusted, manually dispatched deploy job, run `bash ci/compute-quiescence.sh`. Inspect the queue,
    active launch rows and test-pool worker records. This reads the deployment directly. It never calls worker
    get, list or create, which can sweep resources. Reconcile any unexplained records. For the launcher swap,
-   fence manual starts and suspend the old cron until its in-flight start actions return. The existing queue
-   and acquired runs can stay in place. A count alone cannot prevent concurrent starts.
+   fence legacy starts, including the old manual action, and wait for any in-flight start actions.
+   Allow acquired runs to finish and confirm legacy worker removal before replacing their grants.
+   A live row without a bound worker receipt blocks regranting. Recheck under the fence with
+   `bash ci/compute-quiescence.sh --require-idle` when the queue has drained. A count alone cannot prevent concurrent starts.
 3. Deploy the organization once, retaining the connector mount and connection ID, launch history, worker records
-   and signing key. The platform now owns the single minute schedule. An old worker can heartbeat and finish
+   and signing key. This removes the application cron. An old worker can heartbeat and finish
    a run it owns. It cannot take another run. Its slot remains occupied until removal. For a new worker,
    the organization checks the authenticated device, deadline, step, assignment and current bindings in the
    take transaction, including direct API calls.
@@ -125,73 +137,91 @@ workers. Its intake and worker token routes remain unchanged. `commandDocMainten
    For each attached connection it passes the stored owner to `connection.migrateFilesystems`, including
    `account:<owner>` for a shared connection. Mixed grants stop the transaction. A replay migrates zero records.
    The same transaction renames legacy bindings and holds starts. The deployer then provisions any declared
-   resources, binds them, registers workflows and calls prepare with `activate: true`.
-   Run `bash ci/compute-readback.sh` before resuming the schedule. It checks the mounted component's
-   pool and report URL, activation, aggregate migration receipts (including replays), remaining legacy
-   grants, selections and bindings. A missing readback blocks all worker calls. If any step fails, keep starts fenced and retry the sequence.
+   resources, binds them, registers workflows and calls prepare with `activate: true`. Activation and
+   scheduling the recurring wake commit together. Repeated activation retains a pending wake.
+   Keep the old queue fenced through `bash ci/compute-readback.sh`. Check the mounted pool and report URL,
+   activation, scheduled wake, aggregate migration receipts (including replays), remaining legacy grants,
+   selections and bindings. If any step fails, keep starts fenced and retry the sequence.
 5. Before rollback, suspend starts and require `bash ci/compute-quiescence.sh --require-idle`. Verify that
    the rollback version understands the migrated metadata. Otherwise roll forward with a corrected release.
 
-### Opt-in acceptance on reserved storage
+### Opt-in acceptance on a read-only filesystem
 
 Use a serialized, non-cancelling, manually dispatched signed deploy job for this repository on `main`.
 The fixture is separate from deployment. It requires GitHub OIDC, the managed deploy key for
 `fiery-rat-314`, `COMPUTE_CHECK_APPROVED=jive-compute-test` and `COMPUTE_CHECK_ACCOUNT` for readback.
 For `bash ci/compute-check.sh`, also supply `COMPUTE_SCOPED_CLEANUP_VERIFIED=jive-compute-test`,
-`COMPUTE_CHECK_REGION` and `COMPUTE_CHECK_VPC` from the approved test worker configuration.
-Keep connection attachments stable from preflight through cleanup. Read every `connection:forOrganization`
-entry for the selected team, including shared sign-ins and entries with different resource selections.
-Exactly one must match the team, and its ID must match the bound connection. CI repeats this check
-before filesystem reads and helper operations. The proof mutations check again before setup and in the
-transaction that binds the resources. Verify the deployed component pool and report URL before any live
-worker operation. The connector
-uses [hashed pool and ownership tags](https://github.com/jive-sh/jive-connector-digitalocean/blob/b673ff148cf272659fc9c81b5e8c4fee7906ff8f/src/component/workerScope.ts#L27-L33)
+`COMPUTE_CHECK_REGION` and the signed job’s reservation inventory for the test pool.
+For this paid proof, keep the chosen team's attachments stable through cleanup. CI reads all
+`connection:forOrganization` entries for `jive-sh` and requires exactly one for the chosen team.
+Its ID must match the installed worker pool's `computeDigitalOcean` connection. Shared, expired and
+differently scoped sign-ins count. CI repeats this check before setup, before submission and on each
+filesystem read and helper call. Ordinary workflows continue to use their exact installed binding.
+
+Before any live worker operation, verify the account on that connection, the mounted pool and the
+report URL. Require the
+connector's exact-ID authorization CI with two sign-ins to the same team. A second connection cannot
+supply permissions for a mount. The proof receipt checks the launch's stored connection, holder and
+pool against the installation. The connector uses [hashed pool and ownership tags](https://github.com/jive-sh/jive-connector-digitalocean/blob/b673ff148cf272659fc9c81b5e8c4fee7906ff8f/src/component/workerScope.ts#L27-L33)
 for droplets. DigitalOcean NFS shares have no native tag. Scope them by exact Jive pool and ID.
 
-Set `COMPUTE_CHECK_INVENTORY` from an authorized read-only inventory in this job. The JSON example in
-[`ci/compute-proof.test.sh`](ci/compute-proof.test.sh) shows the required fields. Match the run and attempt,
-account, connection, region, VPC and pool. Require one exclusive reservation, a unique provider name,
-the exact share ID and only the approved VPC. The connector's `filesystems:get` independently checks the
-logical ID, readiness, region and size. The repository holder needs existing worker `run` grants for
-the pool and the exact `seed-<run>-<attempt>` and `clean-<run>-<attempt>` helpers, plus `mount` on the
-reserved ID. The fixture adds no repository grants and never deletes a reserved share.
+Set `COMPUTE_CHECK_INVENTORY` from the signed job's reservation records. See the
+[synthetic cases](ci/compute-proof.test.sh) for the JSON shape. The organization, connection, account, pool,
+approved region, run and attempt must agree. The job must confirm that its reservation records are complete
+and that the approved network is the regional default. Keep the selected connection, default VPC and
+exclusive name assignment stable through cleanup. CI uses only existing repository grants. It never lists
+the account's filesystems or issues a cloud credential.
 
-1. `computeProof:begin` records the run, fixture directory, connection, Jive ID and provider ID. It rejects
-   overlapping proofs or an old queued request. A helper creates a new directory with an ownership marker
-   and writes `known.txt`. CI verifies the writer's removal.
-2. `computeProof:submit` binds only `computeMountCheck.machines` and `computeMountCheck.inputs` and calls
-   `workflows:createTask` in one transaction. Retrying it returns the same task. The normal schedule starts
-   `onMountedMachine`. The worker reads the known bytes and must receive `EROFS` on a separate write.
-3. CI checks the task, launch assignment and removed droplet. `computeProof:disable` saves the worker,
-   task file reference and verification result in `computeProofs` and withdraws the proof bindings atomically.
-   The task retains `machine.json`. A late submit fails after disable.
-4. On every exit, disable the proof, remove any owned helper and wait only for proof launches and connector
-   records to stop. A cleaner checks ownership, removes the fixture files and directory, and verifies absence.
-   Read back the reservation and mark the receipt cleaned. The job summary records UTC times and IDs.
-   After a timeout or interrupted job, reconcile the latest receipt before retrying cleanup. An unresolved
-   queued task stays unbound and blocks another proof. Never pause or drain `computeCheck` for this procedure.
+| Evidence | What the job may do |
+| --- | --- |
+| One exclusive reservation with approved placement | Verify the exact Jive ID, region, size and readiness with `filesystems:get`. Preserve the share. |
+| No reservations, explicit temporary approval and an exclusive run name | Verify placement and absence, then make one 50 GiB create request. |
+| Conflicting or incomplete evidence, an unexpected existing name, or an uncertain create response | Stop. Never delete a share whose ownership is unclear. |
 
-### When there is no reservation
+Both paths need repository `run` on the pool and `seed-<run>-<attempt>`, and `mount` on the exact
+filesystem. Reserved storage also needs `run` on `clean-<run>-<attempt>`. Temporary storage needs
+`administer` on the exact temporary ID. The workflow receives only its worker pool and the read-only input.
 
-The fixture exits before allocation. Connector 0.2.0 [returns the Jive ID, region, size and state](https://github.com/jive-sh/jive-connector-digitalocean/blob/b673ff148cf272659fc9c81b5e8c4fee7906ff8f/src/component/system.ts#L69-L76).
-It [reuses an existing name, creates in the default VPC and removes by name](https://github.com/jive-sh/jive-connector-digitalocean/blob/b673ff148cf272659fc9c81b5e8c4fee7906ff8f/src/component/system.ts#L391-L427).
-A preflight snapshot alone cannot verify which provider ID was allocated or removed.
+### One temporary share
 
-To enable a temporary share, use the same authorized read-only inventory before and after allocation
-and removal. Keep the whole operation under one exclusive lock for the name and account.
+With `reservations: []`, set `COMPUTE_CHECK_TEMPORARY=jive-compute-test` and attest exclusive ownership
+of the proposed name in `temporary`. For run 42, attempt 1, use
+`{"id":"jive-compute-test/compute-check-42-1","exclusive":true,"monthCents":750}`. Confirm the full-month price before dispatch.
+The provider name is
+`jive-jive-compute-test-compute-check-42-1`. No other writer may create, replace or rename that share.
+The connector can reuse an existing name, so a successful response alone cannot establish ownership.
 
-1. Verify that the region's default VPC is the approved worker VPC, that 50 GiB is the Standard minimum
-   and that the full month costs at most $7.50. Confirm no reservation and no existing share with the
-   deterministic name `jive-jive-compute-test-<unique-name>` across the account.
-2. Persist that absence, the Jive ID `jive-compute-test/<unique-name>`, UTC time and cleanup intent
-   before one `/ci/compute/create-filesystem` call with `{ pool, name, sizeGib: 50, region }`. Never
-   retry creation after a lost response. Find exactly one new share by name and record its immutable ID,
-   creation time, size, region and VPC. Check the Jive resource too. Refuse use on any mismatch.
-3. On success or failure, disable the proof and stop its workers. Under the same lock, match the unique
-   name to the recorded provider ID again before `/ci/compute/remove-filesystem`. Verify that ID's
-   absence and record deletion UTC. Reconcile ambiguous or duplicate matches without deleting by guess.
-   This requires fresh provider inventory through existing authorization and exclusive control of the
-   name until removal. Do not add a cloud credential or substitute block storage.
+1. Read the last completed `computeCheck` launch and its connector record. Require a successful mountless
+   run on this pool, connection, holder and account, in the approved region, with its machine removed.
+   The legacy launcher supplied an empty volume list. Current rows retain the actual assignment.
+   Do not call worker get, list or create for placement.
+2. A [mountless droplet uses the region's default VPC](https://docs.digitalocean.com/products/networking/vpc/how-to/set-default-vpc/).
+   The connector [requests the regional default for a new share](https://github.com/jive-sh/jive-connector-digitalocean/blob/b673ff148cf272659fc9c81b5e8c4fee7906ff8f/src/component/system.ts#L391-L401).
+   This proves the placement policy. The public resource omits VPC IDs. If the default changed or the
+   approved network is a specific VPC that CI cannot verify, stop. At [published rates](https://docs.digitalocean.com/products/nfs/details/pricing/),
+   50 GiB of Standard costs $7.50 for the full month. High Performance starts at 500 GiB.
+3. Under the proof lock, require exactly one `missing` response for the exact ID. `computeProof:arm`
+   records the absence time and consumes the single allocation attempt before `/ci/compute/create-filesystem`.
+   Persist the matching create response with `computeProof:allocated` and wait for the same ID to become
+   ready. An acknowledgment of the receipt can be retried. Never retry creation. A lost or invalid create
+   reply leaves an ambiguous receipt. A later read alone cannot establish ownership.
+
+### Run and clean up the proof
+
+1. `computeProof:begin` serializes jobs before allocation or staging. It saves the fixture, run, connection,
+   Jive ID and deterministic name. The seed helper creates a new directory and writes its owner marker and
+   `known.txt`. Confirm helper removal before submitting work.
+2. `computeProof:submit` binds only `computeMountCheck.inputs` and calls `workflows:createTask` in one
+   transaction. The platform starts `onMountedMachine`. Require the known bytes and `EROFS` on a separate
+   write. Verify the launch and removed worker. `computeProof:disable` records the task, worker, file reference
+   and result before withdrawing the input. The task retains `machine.json`.
+3. On every exit disable the proof, remove its own helper and wait for proof workers to stop. For a
+   reservation, check the owner marker, delete only the fixture directory's known files and read back the
+   preserved share. For a newly owned share, recheck the exact resource before `/ci/compute/remove-filesystem`
+   and confirm `missing` for that same ID. Record the UTC confirmation in the job summary and durable receipt.
+4. Bounded retries leave an unresolved receipt open if the job is interrupted or identity is ambiguous.
+   Reconcile it before starting another proof. The proof queue stays idle without its input. Normal
+   `computeCheck` continues throughout.
 
 ## Tests
 

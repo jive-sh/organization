@@ -5,8 +5,8 @@ import { computeLauncherFunctions } from "jive-abstract-organization/app/index.j
 import { connectors, organization } from "./installed"
 import { workflows } from "./installedWorkflows"
 
-/** The same cron, component and worker module serve existing and new workers. */
-export const { prepare: prepareComponent, launch, check, worker, claim, settle, launched } = computeLauncherFunctions({
+/** The platform installs its own recurring wake when preparation activates this module. */
+export const { prepare: prepareComponent, wake, launch, worker, claim, settle, launched } = computeLauncherFunctions({
   ...computeScope,
   organization,
   module: "computeLauncher",

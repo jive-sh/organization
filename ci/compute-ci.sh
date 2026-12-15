@@ -2,9 +2,16 @@
 # Shared only by the two manually dispatched fixtures. Never echo credentials or whole worker responses.
 set +x
 set -euo pipefail
-source ci/compute-team.sh
 pool=jive-compute-test
-connection=computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3
+# Resolve only the two reviewed references to a single named pool. Never choose by account order.
+connection=$(jq -er --arg pool "$pool" '
+  .jive.organization | select(.name == "jive-sh") |
+  [.resources[] | select(.resource == "machines" and (.workflow == "computeCheck" or .workflow == "computeMountCheck"))] as $refs |
+  select(($refs | map(.workflow) | sort) == ["computeCheck","computeMountCheck"] and
+    all($refs[]; .name == "computeCheckWorkers" and .type == "worker" and .provider == "compute")) |
+  [.namedResources[] | select(.name == "computeCheckWorkers")] | select(length == 1) | .[0] |
+  select(.provider == "compute" and .type == "worker" and .instance == $pool) | .connection |
+  select(test("^computeDigitalOcean:[a-z0-9]+$"))' package.json)
 [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == jive-sh/organization &&
    ${GITHUB_REPOSITORY_ID:-} == 1477074706 && ${GITHUB_REF:-} == refs/heads/main &&
    ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ &&
@@ -28,11 +35,4 @@ verifyScope() {
     return process.env["WORKER_SCOPED_POOL"] === "jive-compute-test" &&
       process.env["WORKER_REPORT_URL"] === "https://fiery-rat-314.convex.site/connectors/compute/digitalocean/worker-report"' |
     jq -e '. == true' >/dev/null
-}
-compute() {
-  local body
-  verifyScope || return 1
-  verifyTeam || return 1
-  body=$(jq -ce --arg connection "$connection" '. + {connection:$connection}' <<<"$2") || return 1
-  post "compute/$1" "$body"
 }

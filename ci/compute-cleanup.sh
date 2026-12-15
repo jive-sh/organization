@@ -38,12 +38,12 @@ runHelper() {
   helperRecord "$name" | jq -e '. == null' >/dev/null || return 1
   readShare || return 1
   spec=$(jq -cn --arg pool "$pool" --arg name "$name" --arg fs "$share" --arg script "$command" \
-    --arg fixture "$fixture" '{spec:{pool:$pool,name:$name,image:"alpine:3.20",cpus:1,memoryGib:1,timeoutSeconds:600,
+    --arg fixture "$fixture" --arg job "$job" '{spec:{pool:$pool,name:$name,image:"alpine:3.20",cpus:1,memoryGib:1,timeoutSeconds:600,
     environment:{},network:{kind:"none"},filesystems:[{filesystem:$fs,path:"/mnt/compute-check",readOnly:false}],
-    command:["sh","-ec",$script,"sh",$fixture]}}') || return 1
+    command:["sh","-ec",$script,"sh",$fixture,$job]}}') || return 1
   helperArgs=$(jq -cn --arg id "$pool/$name" '{id:$id}') || return 1
   helper=$name
-  record "Starting $pool/$name on $share provider ID $shareId"
+  record "Starting $pool/$name on $share"
   reply=$(compute run "$spec") || return 1
   if jq -e '.status == "refused"' <<<"$reply" >/dev/null &&
      helperRecord "$name" | jq -e '. == null' >/dev/null; then
@@ -71,13 +71,13 @@ seedScript='cd /mnt/compute-check
 set -C
 mkdir "$1"
 cd "$1"
-printf "%s\n" "$1" > owner
+printf "%s:%s\n" "$1" "$2" > owner
 printf "jive-compute-check\n" > known.txt'
 cleanScript='cd /mnt/compute-check
 test ! -L "$1"
 if test -d "$1"; then
   test ! -L "$1/owner"
-  test "$(cat "$1/owner")" = "$1"
+  test "$(cat "$1/owner")" = "$1:$2"
   rm -f "$1/known.txt" "$1/write-probe" "$1/owner"
   rmdir "$1"
 fi
@@ -97,17 +97,24 @@ cleanup() {
   if [[ -n $helper ]]; then
     retry 10 removeHelper || { echo "::error::Unconfirmed worker $pool/$helper for $fixture" >&2; exit 1; }
   fi
-  # A lost submission can leave a queued task. With both proof bindings removed it cannot start.
+  # A lost submission can leave a queued task. Without the proof input it cannot start.
   retry 80 bash ci/compute-quiescence.sh --proof-stopped >/dev/null ||
-    { echo "::error::Proof workers have not drained for $fixture on $share ($shareId)" >&2; exit 1; }
-  if $fixtureArmed; then
+    { echo "::error::Proof workers have not drained for $fixture on $share" >&2; exit 1; }
+  if ${allocationArmed:-false}; then
+    if [[ -z ${creation:-} ]]; then
+      echo "::error::Ambiguous create for $fixture $share ($providerName). No deletion or second create." >&2
+      exit 1
+    fi
+    retry 12 removeTemporary ||
+      { echo "::error::Reconcile $fixture $share ($providerName). Never repeat creation." >&2; exit 1; }
+  elif $fixtureArmed; then
     if ! runHelper "$cleaner" "$cleanScript"; then
       if [[ -n $helper ]]; then retry 8 removeHelper || record "Unconfirmed removal of $pool/$helper"; fi
       echo "::error::Unconfirmed reserved fixture cleanup for $share/$fixture" >&2
       exit 1
     fi
     readShare || exit 1
-    record "Removed only $fixture from reserved $share provider ID $shareId"
+    record "Removed only $fixture from reserved $share"
   fi
   retry 3 convex computeProof:finish "$proofArgs" >/dev/null || exit 1
   exit "$status"

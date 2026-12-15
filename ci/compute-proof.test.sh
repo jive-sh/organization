@@ -3,55 +3,76 @@
 set -euo pipefail
 source ci/compute-team.sh
 source ci/compute-storage.sh
+source ci/compute-temporary.sh
 source ci/compute-cleanup.sh
 pool=jive-compute-test
 share=$pool/fixture
 connection=computeDigitalOcean:fixture
 providerName=jive-jive-compute-test-fixture
 fixture=proof-0123456789abcdef0123456789abcdef
-COMPUTE_CHECK_REGION=nyc3
+COMPUTE_CHECK_REGION=nyc2
 COMPUTE_CHECK_ACCOUNT=fixture
-COMPUTE_CHECK_VPC=vpc
 deadline=$((SECONDS + 30))
 work=$(mktemp -d)
 GITHUB_STEP_SUMMARY="$work/evidence"
-trap 'rm -f "$work/evidence" "$work/calls"; rmdir "$work"' EXIT
+trap 'rm -f "$work/evidence" "$work/calls" "$work/allocated"; rmdir "$work"' EXIT
 GITHUB_RUN_ID=42
 GITHUB_RUN_ATTEMPT=1
+job=42-1
 holder=repository:fixture
 plan='{"organization":"jive-sh","pool":"jive-compute-test","account":"fixture","connection":"computeDigitalOcean:fixture",
-  "run":"42","attempt":"1","region":"nyc3","vpc":"vpc","complete":true,
-  "reservations":[{"id":"jive-compute-test/fixture","providerName":"jive-jive-compute-test-fixture",
-    "shareId":"owned-id","exclusive":true,"region":"nyc3","state":"ready","vpcIds":["vpc"],"sizeGib":50}]}'
-for changed in '.reservations[0].vpcIds=["wrong"]' '.reservations[0].exclusive=false' '.reservations=[]' \
+  "run":"42","attempt":"1","region":"nyc2","vpc":"default","complete":true,
+  "reservations":[{"id":"jive-compute-test/fixture","exclusive":true,"region":"nyc2","vpc":"default","sizeGib":50}]}'
+for changed in '.reservations[0].vpc="wrong"' '.reservations[0].exclusive=false' '.reservations=[]' \
   '.reservations += .reservations' '.account="wrong"' '.complete=false' '.attempt="2"' \
-  '.reservations[0].providerName="wrong"' '.reservations[0].id="another-pool/fixture"'; do
-  if storagePlan "$(jq -c "$changed" <<<"$plan")" 2>/dev/null; then exit 1; fi
+  '.reservations[0].region="wrong"' '.reservations[0].id="another-pool/fixture"'; do
+  if chooseStorage "$(jq -c "$changed" <<<"$plan")" 2>/dev/null; then exit 1; fi
 done
-storagePlan "$plan"
-[[ $shareId == owned-id && $share == jive-compute-test/fixture ]]
-connections='[{"connection":"fixture","account":{"id":"fixture"}},{"connection":"foreign","account":{"id":"foreign"}}]'
+chooseStorage "$plan"
+[[ $temporary == false && $share == jive-compute-test/fixture ]]
+selected='{"connection":"fixture","account":{"id":"fixture"}}'
+foreign='{"connection":"other","account":{"id":"other-team"}}'
+roster="[$foreign,$selected]"
 convex() {
-  if [[ $1 == --component && $2 == computeDigitalOcean && $3 == connection:forOrganization ]]; then
-    [[ $4 == '{"organization":"jive-sh"}' ]] || return 1
-    printf '%s\n' "$connections"
+  [[ $1 == --component && $2 == computeDigitalOcean ]] || exit 1
+  if [[ $3 == connection:forOrganization ]]; then
+    [[ $4 == '{"organization":"jive-sh"}' ]] || exit 1
+    printf '%s\n' "$roster"
     return
   fi
-  [[ $1 == --component && $2 == computeDigitalOcean && $3 == filesystems:get ]] || exit 1
+  [[ $3 == filesystems:get ]] || exit 1
+  echo lookup >> "$work/calls"
   jq -e '.id == "jive-compute-test/fixture" and .connection == "fixture" and
     .caller == {organization:"jive-sh",holder:"repository:fixture"}' <<<"$4" >/dev/null || exit 1
   jq -cn --arg id "$readId" '{status:"found", resource:{id:$id,pool:"jive-compute-test",name:"fixture",
-    region:"nyc3",sizeGib:50,state:"ready"}}'
+    region:"nyc2",sizeGib:50,state:"ready"}}'
 }
-verifyTeam
-original=$connections
-for changed in '[]' '[{"connection":"different","account":{"id":"fixture"}}]' \
-  '[{"connection":"fixture","account":{"id":"fixture"}},{"connection":"shared","account":{"id":"fixture"},"resources":[]}]' \
-  '[{"connection":"fixture","account":{"id":"fixture"}},{"connection":"fixture","account":{"id":"fixture"}}]'; do
-  connections=$changed
-  if verifyTeam; then exit 1; fi
-done
-connections=$original
+# The paid job refuses ambiguous attachments before the first call and on each recheck.
+# The installed workflow fixture still exercises two sign-ins to the same team.
+(
+  trap - EXIT
+  verifyScope() { :; }
+  post() {
+    [[ $1 == compute/run ]] || return 1
+    jq -e --arg c "$connection" '. == {connection:$c,spec:{}}' <<<"$2" >/dev/null || return 1
+    echo post >> "$work/calls"
+  }
+  readId=$share
+  : > "$work/calls"
+  verifyProofAttachment
+  compute run '{"spec":{}}'
+  readShare
+  [[ $(cat "$work/calls") == $'post\nlookup' ]]
+  : > "$work/calls"
+  sibling='{"connection":"shared","account":{"id":"fixture"},"expiresAt":1,"resources":[]}'
+  for roster in '[]' "[$foreign]" "[$sibling]" "[$selected,$selected]" "[$sibling,$selected]" \
+    "[$selected,$sibling]" "[$selected,{}]" "[$selected] [$selected]"; do
+    if verifyProofAttachment 2>/dev/null; then exit 1; fi
+    if compute run '{"spec":{}}' 2>/dev/null; then exit 1; fi
+    if readShare 2>/dev/null; then exit 1; fi
+    [[ ! -s $work/calls ]]
+  done
+)
 readId=another-pool/fixture
 if readShare; then exit 1; fi
 readId=$share
@@ -59,10 +80,12 @@ readShare
 # Run the actual helper commands against an isolated runner directory, preserving unrelated content.
 mkdir "$work/share"
 echo keep > "$work/share/other"
-sh -ec "${seedScript/\/mnt\/compute-check/$work\/share}" sh "$fixture"
-if sh -ec "${seedScript/\/mnt\/compute-check/$work\/share}" sh "$fixture" 2>/dev/null; then exit 1; fi
+sh -ec "${seedScript/\/mnt\/compute-check/$work\/share}" sh "$fixture" "$job"
+if sh -ec "${seedScript/\/mnt\/compute-check/$work\/share}" sh "$fixture" "$job" 2>/dev/null; then exit 1; fi
+if sh -ec "${cleanScript/\/mnt\/compute-check/$work\/share}" sh "$fixture" another-job 2>/dev/null; then exit 1; fi
+[[ -e $work/share/$fixture/known.txt ]]
 echo unexpected > "$work/share/$fixture/write-probe"
-sh -ec "${cleanScript/\/mnt\/compute-check/$work\/share}" sh "$fixture"
+sh -ec "${cleanScript/\/mnt\/compute-check/$work\/share}" sh "$fixture" "$job"
 [[ ! -e $work/share/$fixture && $(cat "$work/share/other") == keep ]]
 rm "$work/share/other"
 rmdir "$work/share"
@@ -85,3 +108,127 @@ rmdir "$work/share"
   cleanup
 ) 3>"$work/calls" >&3 && exit 1
 [[ $(cat "$work/calls") == $'disable\nstop-helper\ndrained\nclean\npreserved\nfinish' ]]
+
+# Placement reads retained records only, on the same installed connection.
+(
+  trap - EXIT
+  convex() {
+    [[ $1 == --inline-query ]] || return 1
+    jq -c "$change" <<<'{"worker":"jive-compute-test/prior","connection":"fixture","holder":"workflow:computeCheck",
+      "resource":"machines","succeeded":true,"mountless":true}'
+  }
+  helperRecord() {
+    [[ $1 == prior ]] || return 1
+    jq -cn --arg region "$region" '{worker:"jive-compute-test/prior",account:"fixture",region:$region,
+      caller:{organization:"jive-sh",holder:"workflow:computeCheck"},machineRemovedAt:4}'
+  }
+  region=nyc2
+  for change in '.mountless=false' '.connection="another"' '.worker="other/prior"' '.succeeded=false'; do
+    if measurePlacement; then exit 1; fi
+  done
+  change=.
+  region=ams3
+  if measurePlacement; then exit 1; fi
+  region=nyc2
+  measurePlacement
+  [[ $placementWorker == "$pool/prior" ]]
+)
+
+# Missing or conflicting reservation evidence cannot fall through to a paid allocation.
+COMPUTE_CHECK_TEMPORARY=$pool
+candidate=$(jq -c '.temporary={id:"jive-compute-test/compute-check-42-1",exclusive:true,monthCents:750}' <<<"$plan")
+chooseStorage "$candidate"
+[[ $temporary == false && $share == "$pool/fixture" ]]
+for change in '.reservations[0].exclusive=false' '.reservations += .reservations' \
+  '.reservations=[] | .temporary.monthCents=751' '.reservations=[] | .temporary.exclusive=false' '.reservations=[] | .temporary.id="jive-compute-test/compute-check-43-1"'; do
+  if chooseStorage "$(jq "$change" <<<"$candidate")"; then exit 1; fi
+done
+chooseStorage "$(jq '.reservations=[]' <<<"$candidate")"
+[[ $temporary == true && $providerName == jive-jive-compute-test-compute-check-42-1 ]]
+proofArgs=$(jq -cn --arg fixture "$fixture" '{fixture:$fixture}')
+: > "$work/calls"
+resource=$(jq -cn --arg id "$share" '{id:$id,pool:"jive-compute-test",name:"compute-check-42-1",
+    region:"nyc2",state:"ready",sizeGib:50}')
+lookupShare() {
+  if [[ -e $work/allocated ]]; then
+    jq -cn --argjson resource "$resource" '{status:"found",resource:$resource}' | jq -c "$change"
+  else
+    echo '{"status":"missing"}' | jq -c "$change"
+  fi
+}
+convex() {
+  case "$1" in
+    computeProof:arm) [[ $2 == "$proofArgs" ]] || return 1 ;;
+    computeProof:allocated)
+      jq -e --arg f "$fixture" --argjson resource "$resource" \
+        '. == {fixture:$f,creation:{status:"ready",resource:$resource}}' <<<"$2" >/dev/null || return 1
+      jq -cn --arg id "$share" '$id' ;;
+    *) return 1 ;;
+  esac
+  echo "$1" >> "$work/calls"
+}
+compute() {
+  case "$1" in
+    create-filesystem)
+      jq -e '. == {spec:{pool:"jive-compute-test",name:"compute-check-42-1",region:"nyc2",sizeGib:50}}' \
+        <<<"$2" >/dev/null || return 1
+      : > "$work/allocated"
+      echo "$1" >> "$work/calls"
+      if [[ $response == lost ]]; then return 1; fi
+      jq -cn --argjson resource "$resource" '{status:"ready",resource:$resource}' | jq -c "$response" ;;
+    remove-filesystem)
+      jq -e --arg id "$share" '. == {id:$id}' <<<"$2" >/dev/null || return 1
+      rm "$work/allocated"
+      echo "$1" >> "$work/calls"
+      return 1 ;; # Deletion succeeded but the response never arrived.
+    *) return 1 ;;
+  esac
+}
+response=.
+for change in '.status="refused"' '.status="found"' '.,.'; do
+  if allocateTemporary; then exit 1; fi
+  [[ $allocationArmed == false && ! -s $work/calls ]]
+done
+change=.
+for response in lost '.resource.id="jive-compute-test/sibling"' '.resource.sizeGib=51' '.resource.region="ams3"'; do
+  (
+    trap - EXIT
+    if allocateTemporary; then exit 1; fi
+    [[ $allocationArmed == true && $owned == false && -e $work/allocated ]]
+    if allocateTemporary || removeTemporary; then exit 1; fi
+    [[ $(cat "$work/calls") == $'computeProof:arm\ncreate-filesystem' && -e $work/allocated ]]
+  )
+  rm "$work/allocated"
+  : > "$work/calls"
+done
+response=.
+allocateTemporary
+[[ $owned == true && -e $work/allocated ]]
+if allocateTemporary; then exit 1; fi
+(
+  trap - EXIT
+  change='.resource.id="jive-compute-test/sibling"'
+  if removeTemporary; then exit 1; fi
+  change=.
+  if removeTemporary; then exit 1; fi
+  [[ -e $work/allocated ]]
+)
+removeTemporary
+[[ ! -e $work/allocated ]]
+jq -e --arg id "$share" '.removed == $id' <<<"$proofArgs" >/dev/null
+[[ $(cat "$work/calls") == $'computeProof:arm\ncreate-filesystem\ncomputeProof:allocated\nremove-filesystem' ]]
+
+# Disable the proof and wait for its workers before deleting the temporary share.
+(
+  trap - EXIT
+  helper=seed
+  fixtureArmed=false
+  disableProof() { echo disable; }
+  removeHelper() { echo stop-helper; helper=; }
+  bash() { [[ $2 == --proof-stopped ]] || return 1; echo drained >&3; }
+  removeTemporary() { echo remove-share; }
+  convex() { [[ $1 == computeProof:finish ]] || return 1; echo finish >&3; }
+  false
+  cleanup
+) 3>"$work/calls" >&3 && exit 1
+[[ $(cat "$work/calls") == $'disable\nstop-helper\ndrained\nremove-share\nfinish' ]]
