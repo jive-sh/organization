@@ -95,3 +95,15 @@ echo "Compute dispatch preserves regular deployment and rejects invalid requests
 
 expired=$(jq -c '.[1].expiresAt=1' <<<"$roster")
 [[ $(account <<<"$expired") == team-1 ]]
+
+# The managed scheduler may report a .js path even when the typed reference omits it.
+schedule='{"job":"expected","generation":"current"}'
+wake='{"_id":"expected","name":"computeLauncher.js:wake","state":{"kind":"pending"},"args":[{"generation":"current"}]}'
+wakeObservation() {
+  jq -ce --argjson schedule "$schedule" -f ci/compute-wake.jq
+}
+wakeObservation <<<"[$wake]" | jq -e '.verified' >/dev/null
+for changed in '.state.kind="failed"' '.args[0].generation="previous"' '.name="another:wake"' '._id="other"'; do
+  changedWake=$(jq -c "$changed" <<<"$wake")
+  wakeObservation <<<"[$changedWake]" | jq -e '.verified == false' >/dev/null
+done
