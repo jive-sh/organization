@@ -14,6 +14,17 @@ for workflow in computeCheck computeMountCheck; do
         .permissions == ["mount"] and .status == "unbound") end)' >/dev/null
 done
 app=$(convex computeLauncher:releaseReadback '{}')
+if jq -e '.scheduled == false' <<<"$app" >/dev/null; then
+  schedule=$(readComputeTable computeSchedules | jq -ce '
+    [.[] | select(.module == "computeLauncher")] | select(length == 1) | .[0] |
+    {job,generation} | select(all(.[]; type == "string" and length > 0))')
+  observation=$(convexCli data _scheduled_functions --limit 100 --format jsonArray |
+    jq -sce --argjson schedule "$schedule" '
+      if length == 0 then [] else select(length == 1 and (.[0] | type == "array")) | .[0] end' |
+    jq -ce --argjson schedule "$schedule" -f ci/compute-wake.jq)
+  app=$(jq -ce --argjson observed "$observation" '
+    .scheduled = $observed.verified | .schedulerReadback = $observed' <<<"$app")
+fi
 roster=$(convex --component computeDigitalOcean connection:forOrganization '{"organization":"jive-sh"}')
 grants=$(readComputeTable grants --component computeDigitalOcean)
 provider=$(jq -nce --arg id "${connection#*:}" --arg account "$COMPUTE_CHECK_ACCOUNT" \
