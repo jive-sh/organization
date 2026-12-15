@@ -27,9 +27,11 @@ provider=$(jq -nce --arg id "${connection#*:}" --arg account "$COMPUTE_CHECK_ACC
     legacySelections: ([$selected[] | select(.resourceType == "volume")] | length),
     filesystemGrants: ([$held[] | select(.resourceType == "filesystem")] | length),
     filesystemSelections: ([$selected[] | select(.resourceType == "filesystem")] | length),
-    repositoryPoolRun: any($held[]; .holder == "repository:1477074706" and .resourceType == "worker" and
+    repositoryPoolRun: any($held[]; (.organization == null or .organization == "jive-sh") and
+      .holder == "repository:1477074706" and .resourceType == "worker" and
       .instance == $pool and .permission == "run" and .names == "createdIn"),
-    repositoryTestMounts: ([$held[] | select(.holder == "repository:1477074706" and
+    repositoryTestMounts: ([$held[] | select((.organization == null or .organization == "jive-sh") and
+      .holder == "repository:1477074706" and
       .resourceType == "filesystem" and .permission == "mount" and (.instance | startswith($pool + "/")))] | length)
   }')
 jq -en --argjson app "$app" --argjson provider "$provider" '
