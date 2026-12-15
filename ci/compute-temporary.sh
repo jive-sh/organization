@@ -5,7 +5,7 @@ measurePlacement() {
   local launch worker legacy observedRegion
   launch=$(convex computeProof:priorPlacement '{}' | jq -cse '
     select(length == 1) | .[0] | select((.legacy | type == "boolean") and
-      (.worker | test("^jive-compute-test/[a-z0-9-]{1,40}\z")))') || return 1
+      (.worker | test("^jive-compute-test/[a-z0-9-]{1,40}\\z")))') || return 1
   worker=$(jq -er .worker <<<"$launch") || return 1
   legacy=$(jq -r .legacy <<<"$launch") || return 1
   observedRegion=$(helperRecord "${worker#*/}" | jq -ser --arg id "$worker" --arg account "$COMPUTE_CHECK_ACCOUNT" \
@@ -14,7 +14,7 @@ measurePlacement() {
     select(.worker == $id and .account == $account and (.connection == $c or ($legacy and .connection == null)) and
       .caller == {holder:"workflow:computeCheck",organization:"jive-sh"} and .state == "succeeded" and .exitCode == 0 and
       (.endedAt | type == "number" and . > 0) and (.machineRemovedAt | type == "number" and . > 0)) |
-    .region | select(type == "string" and test("^[a-z]+[0-9]+\z"))') || return 1
+    .region | select(type == "string" and test("^[a-z]+[0-9]+\\z"))') || return 1
   [[ $COMPUTE_CHECK_REGION == "$observedRegion" ]] || return 1
   placementWorker=$worker
   record "Confirmed mountless worker $worker on $connection in $COMPUTE_CHECK_REGION (regional default VPC)"

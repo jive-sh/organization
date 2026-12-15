@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # GitHub CI only. Exercise the same recovery code with no deployment key, cloud account or network calls.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'printf "Synthetic proof assertion failed at ci/compute-proof.test.sh:%s\n" "$LINENO" >&2' ERR
 source ci/compute-team.sh
 source ci/compute-storage.sh
 source ci/compute-temporary.sh
