@@ -3,7 +3,7 @@
   "license": "MIT",
   "name": "jive-sh-organization",
   "description": "The jive-sh organization: its Convex server, which installs its connectors and workflows, deployed to the organization's Convex server on Jive.",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -11,29 +11,31 @@
     "@jive-sh/workflow-platform": "2.5.0",
     "convex": "1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-organization": "0.26.0",
+    "jive-abstract-organization": "0.27.0",
+    "jive-abstract-resource-provider-compute": "0.3.0",
     "jive-agentic-workflow-command-doc-maintenance": "0.2.0",
     "jive-agentic-workflow-comment-answering": "0.4.0",
-    "jive-agentic-workflow-compute-check": "0.2.0",
+    "jive-agentic-workflow-compute-check": "0.3.0",
     "jive-agentic-workflow-skill-refinement": "0.5.0",
     "jive-connector-cloudflare": "0.1.2",
     "jive-connector-convex": "0.2.1",
-    "jive-connector-digitalocean": "0.1.2",
+    "jive-connector-digitalocean": "0.3.0",
     "jive-connector-github": "0.4.0",
     "jive-connector-jira": "0.1.2",
     "jive-connector-npm": "0.2.2"
   },
   "devDependencies": {
     "@types/bun": "1.4.4",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "convex-test": "0.0.76"
   },
   "scripts": {
     "jive:cicd:get-config": "jive-organization cicd get-config",
     "jive:cicd:build": "jive-organization cicd build",
-    "jive:cicd:audit": "jive-organization cicd audit",
+    "jive:cicd:audit": "jive-organization cicd audit && bun test test/compute-cutover.test.ts && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh",
     "jive:cicd:deploy:plan": "jive-organization cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-organization cicd upload-artifacts",
-    "jive:cicd:deploy": "jive-organization cicd deploy",
+    "jive:cicd:deploy": "bash ci/compute-dispatch.sh",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test test"
   },
@@ -60,6 +62,23 @@
         {
           "workflow": "computeCheck",
           "resource": "machines",
+          "provider": "compute",
+          "name": "computeCheckWorkers",
+          "type": "worker"
+        },
+        {
+          "workflow": "computeMountCheck",
+          "resource": "machines",
+          "provider": "compute",
+          "name": "computeCheckWorkers",
+          "type": "worker"
+        }
+      ],
+      "namedResources": [
+        {
+          "provider": "compute",
+          "name": "computeCheckWorkers",
+          "type": "worker",
           "connection": "computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3",
           "instance": "jive-compute-test"
         }
