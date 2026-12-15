@@ -1,41 +1,32 @@
-import { componentsGeneric } from "convex/server"
+import { computeScope } from "./computeScope"
+import { componentsGeneric, internalMutationGeneric, makeFunctionReference } from "convex/server"
+import { v } from "convex/values"
 import { computeLauncherFunctions } from "jive-abstract-organization/app/index.js"
-import manifest from "../../package.json"
 import { connectors, organization } from "./installed"
 import { workflows } from "./installedWorkflows"
 
-/** The packages a machine installs to run a workflow from `@jive-sh/workflow-platform`: the versions this server runs. */
-const platformPackages = [
-  `@jive-sh/workflow-platform@${manifest.dependencies["@jive-sh/workflow-platform"]}`,
-  `convex@${manifest.dependencies.convex}`,
-  `effect@${manifest.dependencies.effect}`,
-]
-
-/**
- * The compute launcher: machines on the organization's DigitalOcean connection for the workflow steps that declare a
- * compute worker resource. `launch` runs every minute (`crons.ts`); `check` and `worker` are for checking the connection.
- * Each workflow's machines are set here, so this repository decides what its workflows may cost.
- */
-export const { launch, check, worker, plans, computeConnections, liveFor, launched, grantedWorkers, recordStart, recordRunning, recordEnd } = computeLauncherFunctions({
+/** The same cron, component and worker module serve existing and new workers. */
+export const { prepare: prepareComponent, launch, check, worker, claim, settle, launched } = computeLauncherFunctions({
+  ...computeScope,
   organization,
   module: "computeLauncher",
   mount: "computeDigitalOcean",
   workerModule: "workers",
   workflows,
-  machines: {
-    // The compute check: one small machine at a time, for at most ten minutes each.
-    computeCheck: {
-      machines: {
-        install: [...platformPackages, `jive-agentic-workflow-compute-check@${manifest.dependencies["jive-agentic-workflow-compute-check"]}`],
-        module: "jive-agentic-workflow-compute-check/workflows",
-        cpus: 1,
-        memoryGib: 1,
-        timeoutSeconds: 600,
-        network: { kind: "internet" },
-        most: 1,
-      },
-    },
-  },
   connectors: { organization, installed: connectors },
   components: componentsGeneric(),
+})
+
+/** Keep the connector's aggregate migration receipt in the same transaction as preparation. */
+export const prepare = internalMutationGeneric({
+  args: {
+    organization: v.string(), activate: v.optional(v.boolean()),
+    provision: v.optional(v.array(v.object({ connection: v.string(), instance: v.string() }))),
+  },
+  returns: v.object({ grants: v.number(), resources: v.number() }),
+  handler: async (ctx, args) => {
+    const counts = await ctx.runMutation(makeFunctionReference<"mutation">("computeLauncher:prepareComponent"), args)
+    if (!args.activate) await ctx.db.insert("computeMigrations", { grants: counts.grants, resources: counts.resources })
+    return counts
+  },
 })

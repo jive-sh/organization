@@ -8,8 +8,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
   - hourly AI Collab Contents maintenance. The native timer in `commandDocMaintenanceHourly` dispatches a
     `commandDocMaintenance` task for each configured project tab. The Contents step requires a worker with
     the document-scoped `ContentsDocs` connection.
-  - its workflows: `computeCheck` from `jive-agentic-workflow-compute-check`, which proves the compute path: each request's one
-    step runs on a DigitalOcean machine the launcher starts; and `commentAnswering` from
+  - `computeCheck` and `computeMountCheck` from `jive-agentic-workflow-compute-check`. The first checks a
+    platform-started worker and the file store. The second tests a read-only mount when explicitly bound.
+  - `commentAnswering` from
     `jive-agentic-workflow-comment-answering`, which answers the comments members leave on the elements of its
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
     calls, `workers.ts` what the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
@@ -17,8 +18,8 @@ or the organization runs it (self-hosted), as the organization chose when it was
     `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.4.0) is one workflow with three triggers: a
     feedback item a member's machine adds (`workers.ts`), a request to run an item again, and a 5-minute timer whose
     Requeue due step sends parked items back. Since 0.12.0 the organization installs no separate
-    `skillRefinementRetries`, and the managed worker grant at `/worker/token` names only `skillRefinement`; workflow
-    platform 2.1.0 starts a timer turn only while no earlier turn of that timer waits to be taken, and shows the
+    `skillRefinementRetries`, and the managed worker grant at `/worker/token` names only `skillRefinement`; the workflow
+    platform starts a timer turn only while no earlier turn of that timer waits to be taken, and shows the
     workflow's description, from its diagram, at the top of its page.
     `installed.ts` lists the workflows' names only, each package's from its `<package>/workflow-names`, a module that
     imports nothing, and `convex.config.ts` installs the workflow platform's component once for each name. Convex
@@ -43,7 +44,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
     (`requestedResources` in `installed.ts`). `computeDigitalOcean` likewise runs `jive-connector-digitalocean`, swapped
     in place: the component keeps its name, so its connection, grants, computeCheck's binding and its worker records
     stay, and cleanup of workers started before the swap keeps working. Its old sign-in asked DigitalOcean for every
-    scope the connector's API calls check, so the connection keeps serving workers and volumes. A new DigitalOcean
+    scope the connector's API calls check, so the connection keeps serving workers and filesystems. A new DigitalOcean
     sign-in redirects back to Jive, which organization servers don't take yet. `backendHostConvex` and `taskBoardJira`
     run `jive-connector-convex` and `jive-connector-jira`, swapped in place while neither held a connection.
     `jive-connector-cloudflare` was swapped in the same way under the legacy mount `domainHostCloudflare`. Since 0.10.5
@@ -61,18 +62,16 @@ or the organization runs it (self-hosted), as the organization chose when it was
   0.9.0's.
 - `connectors.ts` holds the organization's connection inventory (`connectors:connections`) and the functions a job of
   one of jive-sh's repositories, or a person Jive signed a token for, calls on its connectors (`connectors:call`,
-  `connectors:issue`, an owner's `connectors:allow`). `compute.ts` runs DigitalOcean workers and volumes (`compute:run`,
-  `get`, `remove`, `createVolume`, `removeVolume`, an owner's `allow`), and `http.ts` takes each worker's report at
+  `connectors:issue`, an owner's `connectors:allow`). `compute.ts` runs DigitalOcean workers and filesystems (`compute:run`,
+  `get`, `remove`, `createFilesystem`, `removeFilesystem`, an owner's `allow`), and `http.ts` takes each worker's report at
   `/connectors/compute/digitalocean/worker-report`.
-- `computeLauncher.ts` is the compute launcher (jive-abstract-organization 0.7.0): every minute (`crons.ts`) it starts a
-  DigitalOcean machine per task queued in front of a step that declares a compute worker resource, up to the workflow's
-  budget and the cap set there per workflow, and removes a workflow's machines once nothing is queued or running. The
-  compute check's machines install `jive-agentic-workflow-compute-check` and run in the pool `jive-compute-test` (`jive.organization.resources` in `package.json`), one
-  at a time, 1 CPU and 1 GiB, at most ten minutes each. `computeLauncher:check` starts one machine that only prints,
-  to check the connection. Each machine calls `workers.ts`, the worker interface, with a token this server signs for that
-  machine and its workflow (key `WORKER_SIGNING_KEY`, which the deploy makes once; public key at
-  `/.well-known/organization-worker-jwks.json`), and keeps its runs' files at `/worker/files`. A step that lists a
-  declared resource reaches it with `workers:resourceCall`, which runs one function of the connector the resource is
+- The workflow platform starts workers through the existing `computeDigitalOcean` connector. The single minute
+  schedule calls `computeLauncher:launch`. The app supplies the installed workflows, bindings and
+  token issuer. The platform records each launch in `computeLaunches`, counts live workers against the workflow’s limits,
+  and reconciles their state and removal through the connector. Each worker calls `workers.ts` with a token
+  signed for that worker and its workflow. The organization keeps the signing key in `WORKER_SIGNING_KEY`,
+  publishes the public key at `/.well-known/organization-worker-jwks.json` and stores run files at `/worker/files`.
+  A step that lists a declared resource reaches it with `workers:resourceCall`, which runs one function of the connector the resource is
   bound to, as the step's workflow, through `workflows:callResource` (jive-abstract-organization 0.14.0). `pipelineSites.ts` handles the signed shared deploy job’s
   upload, publish and readback routes. A repository on `main` publishes only its own site through its selected
   `github` connection. The route authorizes a separate exact Pages grant, and tracks the archive and published
@@ -89,6 +88,110 @@ or the organization runs it (self-hosted), as the organization chose when it was
   `/ci/package-registry/provision`, a release uses the repository's pinned npm connection and existing publish grant.
   The manifest's `npmProvisionOnUnprotectedRef` permits jive-sh repositories without branch protection to use this
   operation from the signed shared deploy workflow on `main`.
+
+## Compute check
+
+The release manifest binds only `computeCheck.machines` to the `jive-compute-test` pool on
+`computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`. The workflow declares its command, internet
+access, one CPU, 1 GiB of memory, a 600-second deadline, at most one worker and `filesystems: []`.
+An ordinary `request` with empty fields runs `computeCheck › onMachine` and retains `machine.json`.
+Deploying this manifest creates no storage.
+
+The separate `computeMountCheck` queue has its own holder and starts unbound. Its two resources appear
+as unbound between proofs. Only a proof needs a filesystem. The normal queue remains available during
+proof setup, execution, cleanup and recovery.
+
+The previous installation used the launcher only for `computeCheck`. `skillRefinement` uses managed
+workers. Its intake and worker token routes remain unchanged. `commandDocMaintenance`,
+`commandDocMaintenanceHourly` and `commentAnswering` have no machine declaration.
+
+### Upgrade without overlapping launchers
+
+1. Run the two package audits in GitHub CI with the same candidate packages. The organization audit includes
+   `test/compute-cutover.test.ts` and `ci/compute-proof.test.sh`. They use a synthetic queue, connector and
+   storage responses. Require the connector's foreign-pool controls and the combined candidate checks to pass.
+   Install signed releases and refresh the lockfiles before deployment.
+2. In a trusted, manually dispatched deploy job, run `bash ci/compute-quiescence.sh`. Inspect the queue,
+   active launch rows and test-pool worker records. This reads the deployment directly. It never calls worker
+   get, list or create, which can sweep resources. Reconcile any unexplained records. For the launcher swap,
+   fence manual starts and suspend the old cron until its in-flight start actions return. The existing queue
+   and acquired runs can stay in place. A count alone cannot prevent concurrent starts.
+3. Deploy the organization once, retaining the connector mount and connection ID, launch history, worker records
+   and signing key. The platform now owns the single minute schedule. An old worker can heartbeat and finish
+   a run it owns. It cannot take another run. Its slot remains occupied until removal. For a new worker,
+   the organization checks the authenticated device, deadline, step, assignment and current bindings in the
+   take transaction, including direct API calls.
+4. After pushing the component, the deployer invokes the internal `computeLauncher:prepare` mutation.
+   For each attached connection it passes the stored owner to `connection.migrateFilesystems`, including
+   `account:<owner>` for a shared connection. Mixed grants stop the transaction. A replay migrates zero records.
+   The same transaction renames legacy bindings and holds starts. The deployer then provisions any declared
+   resources, binds them, registers workflows and calls prepare with `activate: true`.
+   Run `bash ci/compute-readback.sh` before resuming the schedule. It checks the mounted component's
+   pool and report URL, activation, aggregate migration receipts (including replays), remaining legacy
+   grants, selections and bindings. A missing readback blocks all worker calls. If any step fails, keep starts fenced and retry the sequence.
+5. Before rollback, suspend starts and require `bash ci/compute-quiescence.sh --require-idle`. Verify that
+   the rollback version understands the migrated metadata. Otherwise roll forward with a corrected release.
+
+### Opt-in acceptance on reserved storage
+
+Use a serialized, non-cancelling, manually dispatched signed deploy job for this repository on `main`.
+The fixture is separate from deployment. It requires GitHub OIDC, the managed deploy key for
+`fiery-rat-314`, `COMPUTE_CHECK_APPROVED=jive-compute-test` and `COMPUTE_CHECK_ACCOUNT` for readback.
+For `bash ci/compute-check.sh`, also supply `COMPUTE_SCOPED_CLEANUP_VERIFIED=jive-compute-test`,
+`COMPUTE_CHECK_REGION` and `COMPUTE_CHECK_VPC` from the approved test worker configuration.
+Keep connection attachments stable from preflight through cleanup. Read every `connection:forOrganization`
+entry for the selected team, including shared sign-ins and entries with different resource selections.
+Exactly one must match the team, and its ID must match the bound connection. CI repeats this check
+before filesystem reads and helper operations. The proof mutations check again before setup and in the
+transaction that binds the resources. Verify the deployed component pool and report URL before any live
+worker operation. The connector
+uses [hashed pool and ownership tags](https://github.com/jive-sh/jive-connector-digitalocean/blob/b673ff148cf272659fc9c81b5e8c4fee7906ff8f/src/component/workerScope.ts#L27-L33)
+for droplets. DigitalOcean NFS shares have no native tag. Scope them by exact Jive pool and ID.
+
+Set `COMPUTE_CHECK_INVENTORY` from an authorized read-only inventory in this job. The JSON example in
+[`ci/compute-proof.test.sh`](ci/compute-proof.test.sh) shows the required fields. Match the run and attempt,
+account, connection, region, VPC and pool. Require one exclusive reservation, a unique provider name,
+the exact share ID and only the approved VPC. The connector's `filesystems:get` independently checks the
+logical ID, readiness, region and size. The repository holder needs existing worker `run` grants for
+the pool and the exact `seed-<run>-<attempt>` and `clean-<run>-<attempt>` helpers, plus `mount` on the
+reserved ID. The fixture adds no repository grants and never deletes a reserved share.
+
+1. `computeProof:begin` records the run, fixture directory, connection, Jive ID and provider ID. It rejects
+   overlapping proofs or an old queued request. A helper creates a new directory with an ownership marker
+   and writes `known.txt`. CI verifies the writer's removal.
+2. `computeProof:submit` binds only `computeMountCheck.machines` and `computeMountCheck.inputs` and calls
+   `workflows:createTask` in one transaction. Retrying it returns the same task. The normal schedule starts
+   `onMountedMachine`. The worker reads the known bytes and must receive `EROFS` on a separate write.
+3. CI checks the task, launch assignment and removed droplet. `computeProof:disable` saves the worker,
+   task file reference and verification result in `computeProofs` and withdraws the proof bindings atomically.
+   The task retains `machine.json`. A late submit fails after disable.
+4. On every exit, disable the proof, remove any owned helper and wait only for proof launches and connector
+   records to stop. A cleaner checks ownership, removes the fixture files and directory, and verifies absence.
+   Read back the reservation and mark the receipt cleaned. The job summary records UTC times and IDs.
+   After a timeout or interrupted job, reconcile the latest receipt before retrying cleanup. An unresolved
+   queued task stays unbound and blocks another proof. Never pause or drain `computeCheck` for this procedure.
+
+### When there is no reservation
+
+The fixture exits before allocation. Connector 0.2.0 [returns the Jive ID, region, size and state](https://github.com/jive-sh/jive-connector-digitalocean/blob/b673ff148cf272659fc9c81b5e8c4fee7906ff8f/src/component/system.ts#L69-L76).
+It [reuses an existing name, creates in the default VPC and removes by name](https://github.com/jive-sh/jive-connector-digitalocean/blob/b673ff148cf272659fc9c81b5e8c4fee7906ff8f/src/component/system.ts#L391-L427).
+A preflight snapshot alone cannot verify which provider ID was allocated or removed.
+
+To enable a temporary share, use the same authorized read-only inventory before and after allocation
+and removal. Keep the whole operation under one exclusive lock for the name and account.
+
+1. Verify that the region's default VPC is the approved worker VPC, that 50 GiB is the Standard minimum
+   and that the full month costs at most $7.50. Confirm no reservation and no existing share with the
+   deterministic name `jive-jive-compute-test-<unique-name>` across the account.
+2. Persist that absence, the Jive ID `jive-compute-test/<unique-name>`, UTC time and cleanup intent
+   before one `/ci/compute/create-filesystem` call with `{ pool, name, sizeGib: 50, region }`. Never
+   retry creation after a lost response. Find exactly one new share by name and record its immutable ID,
+   creation time, size, region and VPC. Check the Jive resource too. Refuse use on any mismatch.
+3. On success or failure, disable the proof and stop its workers. Under the same lock, match the unique
+   name to the recorded provider ID again before `/ci/compute/remove-filesystem`. Verify that ID's
+   absence and record deletion UTC. Reconcile ambiguous or duplicate matches without deleting by guess.
+   This requires fresh provider inventory through existing authorization and exclusive control of the
+   name until removal. Do not add a cloud credential or substitute block storage.
 
 ## Tests
 

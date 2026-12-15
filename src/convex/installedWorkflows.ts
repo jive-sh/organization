@@ -1,6 +1,6 @@
 import type { Workflow } from "@jive-sh/workflow-platform"
 import { Option } from "effect"
-import { computeCheck } from "jive-agentic-workflow-compute-check/workflows"
+import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows"
 import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows"
 import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows"
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
@@ -17,11 +17,13 @@ function fromInstalledPackage(definition: Workflow.WorkflowDefinition<any, any>,
  * step's code. Only the modules that run workflows import this list (`workflows.ts`, `workflowView.ts` and
  * `computeLauncher.ts`), never `convex.config.ts`, which installs the workflows' components by their names alone.
  * `workflows.ts` refuses definitions naming other workflows than `installed.ts` does. The compute check proves the
- * compute path: its step runs on a machine the launcher starts. Comment answering answers the comments members leave on
+ * compute path: its step runs on a machine the platform starts. Comment answering answers the comments members leave on
  * the workflows' diagrams (`comments.ts`).
  */
 export const workflows: ReadonlyArray<Workflow.WorkflowDefinition<any, any>> = [
   fromInstalledPackage(computeCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
+  // No standing grants or bindings. Only the acceptance job enables this queue.
+  fromInstalledPackage(computeMountCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
   fromInstalledPackage(commentAnswering, "jive-agentic-workflow-comment-answering", "https://github.com/jive-sh/jive-agentic-workflow-comment-answering"),
   fromInstalledPackage(skillRefinement, "jive-agentic-workflow-skill-refinement", "https://github.com/jive-sh/jive-agentic-workflow-skill-refinement"),
   fromInstalledPackage(commandDocMaintenance, "jive-agentic-workflow-command-doc-maintenance", "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance"),

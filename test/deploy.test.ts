@@ -39,13 +39,14 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     )
     // Every function over the organization's workflows: nobody without the deployment's key reaches any.
     const names = [
-      "register", "registerOne", "remove", "setBudgets", "bindResource", "unbindResource", "unboundResources", "resourceRequirements", "createTask", "moveToFront",
+      "register", "registerOne", "remove", "setBudgets", "provisionResource", "bindResource", "unbindResource", "unboundResources", "resourceRequirements", "createTask", "moveToFront",
       "requeueTask", "setTaskFields", "task", "counts", "installedWorkflows", "tasksAt", "stepStats", "workflow", "budgets", "spendingLimit", "recordSpendingReading", "take", "complete",
       "findTasks", "prune", "stepRuns", "fail", "heartbeat", "timerTurnDue", "startSubWorkflowTasks", "subWorkflowTaskEnded", "sweepSubWorkflowTasks",
       "resourceOfRun", "callResource",
     ]
-    for (const name of names) {
-      const path = `workflows:${name}`
+    const compute = ["prepare", "prepareComponent", "launch", "check", "worker", "claim", "settle", "launched"]
+    const proof = ["begin", "submit", "disable", "finish"].map((name) => `computeProof:${name}`)
+    for (const path of [...proof, ...names.map((name) => `workflows:${name}`), ...compute.map((name) => `computeLauncher:${name}`)]) {
       for (const call of [
         () => newClient().query(makeFunctionReference<"query">(path), {}),
         () => newClient().mutation(makeFunctionReference<"mutation">(path), {}),
