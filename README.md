@@ -14,12 +14,15 @@ or the organization runs it (self-hosted), as the organization chose when it was
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
     calls, `workers.ts` what the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
     task of `commentAnswering` in the same transaction. Its steps run on no worker yet, so its tasks wait at Decide.
-    `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.4.0) is one workflow with three triggers: a
+    `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.5.0) is one workflow with three triggers: a
     feedback item a member's machine adds (`workers.ts`), a request to run an item again, and a 5-minute timer whose
     Requeue due step sends parked items back. Since 0.12.0 the organization installs no separate
     `skillRefinementRetries`, and the managed worker grant at `/worker/token` names only `skillRefinement`; workflow
     platform 2.1.0 starts a timer turn only while no earlier turn of that timer waits to be taken, and shows the
-    workflow's description, from its diagram, at the top of its page.
+    workflow's description, from its diagram, at the top of its page. Since 0.14.0 a step Claude or Jev could not do
+    fails its run as an outside failure: `workers:fail` passes the worker's `outside` on (jive-abstract-organization
+    0.26.0), and workflow platform 2.5.0 counts it as no try and keeps the item's place in its queue until the
+    service's reset.
     `installed.ts` lists the workflows' names only, each package's from its `<package>/workflow-names`, a module that
     imports nothing, and `convex.config.ts` installs the workflow platform's component once for each name. Convex
     evaluates that config within one second on every push, so it loads none of the workflows' code
