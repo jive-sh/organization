@@ -149,63 +149,34 @@ workers. Its intake and worker token routes remain unchanged. `commandDocMainten
    release. A failed readback after activation can mean starts are already enabled. An idle snapshot
    cannot authorize a return to the legacy launcher.
 
-### Opt-in acceptance on a read-only filesystem
+### Read-only filesystem acceptance
 
-Production exposes `readback` for the installed bindings and migration counters. The read-only
-NFS fixture stays in CI until the connector can prove fresh share creation, exact-ID cleanup
-and placement on the test worker's VPC. The fixture reuses an exclusive reservation when available.
-It allows one temporary 50 GiB Standard share, up to $7.50, only if no reservation qualifies.
+Production exposes the `readback` dispatch for installed bindings and migration counters. The mounted
+acceptance workflow also requires a repository grant for `administer` on its exact test filesystem.
+The organization owner supplies that grant before the paid dispatch is enabled. The workflow gets its
+worker pool and filesystem mount permissions through its declared bindings.
 
-The signed job obtains a short-lived Convex deploy key, checks the exact installed connection,
-and measures the DigitalOcean team and region. It checks the deployed worker scope and reads the
-test pool's exact repository mount grants. If another share is mountable, the signed revision
-must contain matching exclusivity and placement evidence in `ci/compute-reservations.json`.
-The job reads that exact filesystem to confirm its size, region and readiness.
+An exclusive reservation needs a signed record naming the account, connection, region, share ID and
+provider UUID. Reuse it when the exact share readback confirms it is ready. With a complete reservation
+inventory and no eligible share, the approved fallback is one 50 GiB Standard share, capped at $7.50 at
+[DigitalOcean's published rates](https://docs.digitalocean.com/products/nfs/details/pricing/). The temporary
+filesystem is `jive-compute-test/compute-check-temporary` on the test attachment.
 
-| Evidence | What the job does |
-| --- | --- |
-| One verified exclusive reservation | Use the reserved share and remove only this run's fixture directory. |
-| No reservation and temporary creation permitted | Check current Standard pricing and exact-name absence, then create one 50 GiB share. |
-| Incomplete evidence, an unexpected existing name, or ambiguous creation | Stop and retain any unresolved receipt. |
-
-The job uses existing repository grants for its seed and cleanup operations. The proof workflow
-gets only the installed worker pool and the read-only input. The temporary ID is
-`jive-compute-test/compute-check-<run>-1`. Keep the selected attachment, regional default VPC and
-exclusive share identity stable through cleanup.
-
-### One temporary share
-
-1. Read the last completed `computeCheck` launch and its connector record. Require a successful mountless
-   run on this pool, connection, holder and account, in the approved region, with its machine removed.
-   The legacy launcher supplied an empty volume list. Current rows retain the actual assignment.
-   Do not call worker get, list or create for placement.
-2. A [mountless droplet uses the region's default VPC](https://docs.digitalocean.com/products/networking/vpc/how-to/set-default-vpc/).
-   The connector [requests the regional default for a new share](https://github.com/jive-sh/jive-connector-digitalocean/blob/b673ff148cf272659fc9c81b5e8c4fee7906ff8f/src/component/system.ts#L391-L401).
-   This proves the placement policy. The public resource omits VPC IDs. If the default changed or the
-   approved network is a specific VPC that CI cannot verify, stop. At [published rates](https://docs.digitalocean.com/products/nfs/details/pricing/),
-   50 GiB of Standard costs $7.50 for the full month. High Performance starts at 500 GiB.
-3. Under the proof lock, require exactly one `missing` response for the exact ID. `computeProof:arm`
-   records the absence time and consumes the single allocation attempt before `/ci/compute/create-filesystem`.
-   Persist the matching create response with `computeProof:allocated` and wait for the same ID to become
-   ready. An acknowledgment of the receipt can be retried. Never retry creation. A lost or invalid create
-   reply leaves an ambiguous receipt. A later read alone cannot establish ownership.
-
-### Run and clean up the proof
-
-1. `computeProof:begin` serializes jobs before allocation or staging. It saves the fixture, run, connection,
-   Jive ID and deterministic name. The seed helper creates a new directory and writes its owner marker and
-   `known.txt`. Confirm helper removal before submitting work.
-2. `computeProof:submit` binds only `computeMountCheck.inputs` and calls `workflows:createTask` in one
-   transaction. The platform starts `onMountedMachine`. Require the known bytes and `EROFS` on a separate
-   write. Verify the launch and removed worker. `computeProof:disable` records the task, worker, file reference
-   and result before withdrawing the input. The task retains `machine.json`.
-3. On every exit disable the proof, remove its own helper and wait for proof workers to stop. For a
-   reservation, check the owner marker, delete only the fixture directory's known files and read back the
-   preserved share. For a newly owned share, recheck the exact resource before `/ci/compute/remove-filesystem`
-   and confirm `missing` for that same ID. Record the UTC confirmation in the job summary and durable receipt.
-4. Bounded retries leave an unresolved receipt open if the job is interrupted or identity is ambiguous.
-   Reconcile it before starting another proof. The proof queue stays idle without its input. Normal
-   `computeCheck` continues throughout.
+1. For temporary storage, read the last successful, removed, mountless `computeCheck` worker on the
+   exact connection to confirm the region. The connector requests the regional default VPC. Commit the
+   single allocation attempt before calling `createFresh`. Save the returned share UUID and UTC receipt
+   time, then confirm that exact share is ready. A conflict or lost reply leaves the proof unresolved.
+2. Bind `computeMountCheck.inputs` to the share UUID and submit the task in one transaction. The
+   platform starts each step through its bound worker pool. While each Droplet is active, the
+   authenticated worker records its region and VPC through the connector and compares them with the
+   exact share. Completion requires a matching receipt.
+3. The seed step writes known bytes into a new fixture directory. The read-only step reads the file,
+   verifies that a write fails with `EROFS`, and retains `machine.json`. The cleanup step removes the
+   fixture directory's known files through a writable mount of the same pinned share.
+4. Disable the proof and confirm worker removal. Preserve a reserved share. For an owned temporary
+   share, call `removeExact` through its original connector identity and require `getExact` to return
+   `missing` for the recorded UUID. Keep the creation and deletion timestamps with the proof receipt.
+   An unresolved receipt blocks another allocation until reconciled.
 
 ## Tests
 
