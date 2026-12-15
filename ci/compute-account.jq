@@ -1,9 +1,32 @@
-# Slurp exactly one response. Count every sibling, even an expired or shared sign-in.
-select(length == 1) | .[0] |
-select(type == "array" and all(.[];
-  (.account.id | type == "string" and length > 0) and
-  (.connection | type == "string" and length > 0))) as $roster |
-[$roster[] | select(.connection == $id)] | select(length == 1) | .[0] |
-select(has("expiresAt") and (.expiresAt == null or (.expiresAt | type == "number" and . > now * 1000))) |
-.account.id | select(test("^[a-zA-Z0-9-]{1,80}\\z")) as $team |
-select([$roster[] | select(.account.id == $team)] | length == 1) | $team
+# Report only fixed status codes and counts. Only the successful caller receives an account ID.
+if length != 1 or (.[0] | type != "array") then
+  {state:"invalidRoster"}
+else
+  .[0] as $roster |
+  if any($roster[]; (.account.id | type != "string" or length == 0) or
+      (.connection | type != "string" or length == 0)) then
+    {state:"invalidRoster"}
+  else
+    [$roster[] | select(.connection == $id)] as $exact |
+    if ($exact | length) != 1 then
+      {state:"attachmentCount",matching:($exact | length),visible:($roster | length)}
+    else
+      $exact[0] as $selected |
+      [$roster[] | select(.account.id == $selected.account.id)] as $team |
+      if ($team | length) != 1 then
+        {state:"teamCount",matching:($team | length)}
+      elif ($selected.account.id | test("^[a-zA-Z0-9-]{1,80}\\z") | not) then
+        {state:"invalidTeam"}
+      elif ($selected | has("expiresAt") | not) or
+          ($selected.expiresAt != null and ($selected.expiresAt | type != "number")) then
+        {state:"invalidExpiry"}
+      elif $selected.expiresAt != null and $selected.expiresAt <= now * 1000 then
+        {state:"expired"}
+      else
+        {state:"verified",account:$selected.account.id}
+      end
+    end
+  end
+end |
+if $ARGS.named.diagnostic == "yes" then del(.account)
+else select(.state == "verified") | .account end
