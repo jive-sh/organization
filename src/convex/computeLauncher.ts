@@ -1,9 +1,10 @@
 import { computeScope } from "./computeScope"
-import { componentsGeneric, internalMutationGeneric, internalQueryGeneric, makeFunctionReference } from "convex/server"
+import { componentsGeneric, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, type DataModelFromSchemaDefinition, type QueryBuilder } from "convex/server"
 import { v } from "convex/values"
 import { computeLauncherFunctions } from "jive-abstract-organization/app/index.js"
 import { connectors, organization } from "./installed"
 import { workflows } from "./installedWorkflows"
+import type schema from "./schema"
 
 /** The platform installs its own recurring wake when preparation activates this module. */
 export const { prepare: prepareComponent, wake, launch, worker, claim, settle, launched } = computeLauncherFunctions({
@@ -31,8 +32,10 @@ export const prepare = internalMutationGeneric({
   },
 })
 
+const internalQuery: QueryBuilder<DataModelFromSchemaDefinition<typeof schema>, "internal"> = internalQueryGeneric
+
 /** Deployment CI can read only the launcher state and aggregate migration receipts. */
-export const releaseReadback = internalQueryGeneric({
+export const releaseReadback = internalQuery({
   args: {},
   handler: async (ctx) => {
     const preparation = await ctx.db.query("computePreparation").unique()
