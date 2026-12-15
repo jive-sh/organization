@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/node_modules/.bin" "$work/ci"
 cp package.json "$work/"
-cp ci/legacy-compute-{fence.sh,idle.jq} "$work/ci/"
+cp ci/legacy-compute-{fence.sh,idle.jq} ci/compute-convex.sh "$work/ci/"
 cd "$work"
 cat > node_modules/.bin/convex <<'FAKE'
 #!/usr/bin/env bash
@@ -13,6 +13,7 @@ set -euo pipefail
 id=jd77bzafvry012w90k8majqqed8ke9j3
 pool=jive-compute-test
 worker=$pool/one
+scenario=$(cat scenario)
 case "$*" in
   function-spec)
     jq -n --arg scenario "$scenario" '{
@@ -41,7 +42,7 @@ case "$*" in
       if $s == "ambiguous" then .launches += .launches
       elif $s == "orphan" then .launches=[]
       elif $s == "wrong-id" then .launches[0].connection="other" else . end' ;;
-  "run --component computeDigitalOcean --inline-query "*)
+  'run --component computeDigitalOcean records:inPool {"organization":"jive-sh","pool":"jive-compute-test"}')
     jq -n --arg worker "$worker" --arg s "$scenario" '
       [{worker:$worker,account:"team",caller:{organization:"jive-sh",holder:"workflow:computeCheck"},
         state:"succeeded",endedAt:2,machineRemovedAt:3}] |
@@ -54,12 +55,13 @@ esac
 FAKE
 chmod +x node_modules/.bin/convex
 readback() {
+  printf "%s\n" "$1" >scenario
   env -i PATH="$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=jive-sh/organization \
     GITHUB_REPOSITORY_ID=1477074706 GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch \
     GITHUB_SHA=0123456789012345678901234567890123456789 GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 \
     COMPUTE_CHECK_APPROVED=jive-compute-test COMPUTE_CHECK_ACCOUNT=team CONVEX_DEPLOY_KEY='prod:fiery-rat-314|fixture' \
     ACTIONS_ID_TOKEN_REQUEST_URL=https://test.actions.githubusercontent.com/oidc ACTIONS_ID_TOKEN_REQUEST_TOKEN=fixture \
-    GITHUB_STEP_SUMMARY="$work/summary" scenario="$1" bash ci/legacy-compute-fence.sh "$2"
+    GITHUB_STEP_SUMMARY="$work/summary" bash ci/legacy-compute-fence.sh "$2"
 }
 readback old --before
 readback idle --require-idle
