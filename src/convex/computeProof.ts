@@ -213,7 +213,9 @@ async function exactRun({ ctx, proof, run, step }: {
   }
   if (!proofDefinition || !preparation?.active || preparation.organization !== installation.name ||
       preparation.workerScopedPool !== pool || !(await computeTakeAllowed({
-        db: ctx.db, device: lease.device, workerScopedPool: preparation.workerScopedPool,
+        // The application schema includes the launcher tables alongside its own tables.
+        db: ctx.db as Parameters<typeof computeTakeAllowed>[0]["db"],
+        device: lease.device, workerScopedPool: preparation.workerScopedPool,
         definition: proofDefinition, registered, requirements, steps: [{ workflow, step }],
       }))) {
     throw new Error("The live worker's launch assignment no longer matches the proof")
