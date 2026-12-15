@@ -183,7 +183,8 @@ async function exactRun({ ctx, proof, run, step }: {
     ctx.db.query("workerRuns").withIndex("by_run", q => q.eq("run", run)).unique(),
     ctx.runQuery(runOf, { run }),
     ctx.runQuery(taskOf, { workflow, task: proof.task }),
-    ctx.runQuery(resourceOfRun, { workflow, step, run, resource: "machines" }),
+    ctx.db.query("resourceBindings").withIndex("by_workflow_resource",
+      q => q.eq("workflow", workflow).eq("resource", "machines")).unique(),
     ctx.runQuery(resourceOfRun, { workflow, step, run, resource: "inputs" }),
     ctx.runQuery(registeredWorkflow, { workflow }),
     ctx.db.query("computePreparation").unique(),
@@ -192,8 +193,8 @@ async function exactRun({ ctx, proof, run, step }: {
   if (lease?.workflow !== workflow || lease.task !== proof.task || lease.step !== step || !proofWorker.test(worker) ||
       !task || task.fields.fixture !== proof.fixture || task.fields.requestedBy !== proof.job ||
       active?.workflow !== workflow || active.step !== step || active.task !== proof.task || active.status !== "running" ||
-      machines.status !== "bound" || machines.bound.connection !== proof.connection || machines.bound.instance !== pool ||
-      machines.bound.provider !== "compute" || machines.bound.type !== "worker" ||
+      !machines || machines.connection !== proof.connection || machines.instance !== pool ||
+      machines.provider !== "compute" || machines.type !== "worker" ||
       inputs.status !== "bound" || inputs.bound.connection !== proof.connection || inputs.bound.instance !== proof.filesystem ||
       inputs.bound.provider !== "compute" || inputs.bound.type !== "filesystem" || inputs.bound.immutableId !== proof.share.shareId) {
     throw new Error("The run does not own the pinned proof bindings")
@@ -217,7 +218,9 @@ async function exactRun({ ctx, proof, run, step }: {
         device: lease.device, workerScopedPool: preparation.workerScopedPool,
         definition: proofDefinition, registered, steps: [{ workflow, step }],
         requirements: [
-          { name: "machines", status: "bound", binding: machines.bound },
+          { name: "machines", status: "bound", binding: {
+            connection: machines.connection, instance: machines.instance, provider: machines.provider, type: machines.type,
+          } },
           { name: "inputs", status: "bound", binding: inputs.bound },
         ],
       }))) {
