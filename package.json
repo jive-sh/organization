@@ -8,10 +8,10 @@
   "type": "module",
   "dependencies": {
     "@effect/platform-bun": "4.1.7",
-    "@jive-sh/workflow-platform": "2.5.1",
+    "@jive-sh/workflow-platform": "2.6.0",
     "convex": "1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-organization": "0.27.2",
+    "jive-abstract-organization": "0.28.0",
     "jive-abstract-resource-provider-compute": "0.3.0",
     "jive-agentic-workflow-command-doc-maintenance": "0.2.0",
     "jive-agentic-workflow-comment-answering": "0.4.0",
