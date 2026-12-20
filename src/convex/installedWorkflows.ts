@@ -25,7 +25,10 @@ export const workflows: ReadonlyArray<Workflow.WorkflowDefinition<any, any>> = [
   // The manifest binds the worker pool. The proof stays idle without its filesystem.
   fromInstalledPackage(computeMountCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
   fromInstalledPackage(commentAnswering, "jive-agentic-workflow-comment-answering", "https://github.com/jive-sh/jive-agentic-workflow-comment-answering"),
-  fromInstalledPackage(skillRefinement, "jive-agentic-workflow-skill-refinement", "https://github.com/jive-sh/jive-agentic-workflow-skill-refinement"),
+  {
+    ...fromInstalledPackage(skillRefinement, "jive-agentic-workflow-skill-refinement", "https://github.com/jive-sh/jive-agentic-workflow-skill-refinement"),
+    review: { step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" },
+  },
   fromInstalledPackage(commandDocMaintenance, "jive-agentic-workflow-command-doc-maintenance", "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance"),
   fromInstalledPackage(commandDocMaintenanceHourly, "jive-agentic-workflow-command-doc-maintenance", "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance"),
 ]

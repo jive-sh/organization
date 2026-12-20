@@ -1,0 +1,87 @@
+import { expect, test } from "bun:test"
+import { componentsGeneric, makeFunctionReference, queryGeneric, type FunctionReference } from "convex/server"
+import { convexTest } from "convex-test"
+import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
+import platformSchema from "@jive-sh/workflow-platform/component/schema.ts"
+import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts"
+import * as worker from "@jive-sh/workflow-platform/component/worker.ts"
+import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts"
+import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
+import { workflows as installed } from "../src/convex/installedWorkflows"
+import * as installation from "../src/convex/workflows"
+import schema from "../src/convex/schema"
+
+test("only skill refinement migrates, preserves live work and rolls back across a running judge", async () => {
+  const workflow = skillRefinement.name
+  expect(installed.filter(definition => definition.review).map(definition => definition.name)).toEqual([workflow])
+  const t = convexTest(schema, {
+    "./app/_generated/api.ts": async () => ({}),
+    "./app/workflows.ts": async () => installation,
+  })
+  t.registerComponent(workflow, platformSchema, {
+    "./platform/_generated/api.ts": async () => ({}),
+    "./platform/workflows.ts": async () => workflows,
+    "./platform/tasks.ts": async () => tasks,
+    "./platform/worker.ts": async () => worker,
+    "./platform/proof.ts": async () => ({
+      decisions: queryGeneric({ args: {}, handler: async ctx =>
+        (await ctx.db.query("reviews").collect()).map(row => row.state.kind) }),
+    }),
+  })
+  const component = componentsGeneric()[workflow] as unknown as ComponentApi & {
+    proof: { decisions: FunctionReference<"query", "internal", {}, string[]> }
+  }
+  const graph = skillRefinement.graph
+  const legacy = () => t.mutation(component.workflows.register, { graph })
+  const enable = () => t.mutation(makeFunctionReference<"mutation">("workflows:registerOne"), {
+    workflow, hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
+  })
+  const create = (item: string) => t.mutation(component.tasks.create, { workflow, fields: { item } })
+  const read = (task: string) => t.query(component.tasks.get, { task })
+  const take = async (step: string, task: string) => {
+    const result = await t.mutation(component.worker.take, { worker: "reviewer", steps: [{ workflow, step }], leaseMs: 60_000 })
+    expect(result?.task.id).toBe(task)
+    return result!.run
+  }
+  const finish = (run: Awaited<ReturnType<typeof take>>, endState: string) =>
+    t.mutation(component.worker.complete, { workflow, run, endState })
+  const draft = async (task: string) => {
+    await finish(await take("draft", task), "drafted")
+    await finish(await take("choose", task), "chosen")
+    await finish(await take("ab", task), "written")
+    return take("judge", task)
+  }
+  const start = async (task: string) => {
+    await finish(await take("calibrate", task), "usable")
+    await finish(await take("classify", task), "classified")
+    return draft(task)
+  }
+  await legacy()
+  await t.mutation(component.workflows.setBudgets, { workflow, budgets: { agents: 1, cpu: 1 } })
+  const first = await create("first")
+  const judge = await start(first)
+  const second = await create("queued")
+  const before = await Promise.all([read(first), read(second)])
+  await enable()
+  expect(await Promise.all([read(first), read(second)])).toEqual(before)
+  await finish(judge, "draftAgain")
+  await finish(await draft(first), "winner")
+  await finish(await take("install", first), "installed")
+  expect((await read(first))?.endedAs).toBe("installed")
+  await finish(await start(second), "noWinner")
+  expect((await read(second))?.endedAs).toBe("noWinner")
+  const third = await create("failure")
+  await finish(await start(third), "failed")
+  expect((await read(third))?.endedAs).toBe("failed")
+  const last = await create("rollback")
+  const pending = await start(last)
+  const retained = await Promise.all([read(first), read(second), read(last)])
+  await legacy()
+  expect(await Promise.all([read(first), read(second), read(last)])).toEqual(retained)
+  await finish(pending, "noWinner")
+  expect((await read(last))?.endedAs).toBe("noWinner")
+  expect(await t.query(component.proof.decisions, {})).toEqual(["revision", "approval", "rejection", "failure"])
+  expect((await t.query(component.workflows.counts, { workflow })).budgets).toEqual({
+    agents: { inUse: 0, limit: 1 }, cpu: { inUse: 0, limit: 1 },
+  })
+})
