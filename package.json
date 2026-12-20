@@ -25,13 +25,14 @@
     "jive-connector-npm": "0.2.2"
   },
   "devDependencies": {
+    "@convex-dev/state-machines": "0.2.1",
     "@types/bun": "1.4.4",
-    "typescript": "5.9.3",
-    "convex-test": "0.0.76"
+    "convex-test": "0.0.76",
+    "typescript": "5.9.3"
   },
   "scripts": {
     "jive:cicd:get-config": "jive-organization cicd get-config",
-    "jive:cicd:build": "jive-organization cicd build",
+    "jive:cicd:build": "bash check-review.sh && jive-organization cicd build",
     "jive:cicd:audit": "jive-organization cicd audit && bun test test/compute-cutover.test.ts test/review.test.ts && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh",
     "jive:cicd:deploy:plan": "jive-organization cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-organization cicd upload-artifacts",
