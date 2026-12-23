@@ -18,6 +18,7 @@ import schema from "../src/convex/schema"
 import { guardedRegistration } from "../src/convex/skillRefinementRegistration"
 import * as workers from "../src/convex/workers"
 import * as installation from "../src/convex/workflows"
+import { runManagedTurn } from "../src/recovery/skillRefinement"
 
 const workflow = skillRefinement.name
 const hooks = { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" }
@@ -154,4 +155,28 @@ test("a rollback waits for 0.8 work to end and rejects mismatched workers after 
   expect(await f.take("calibrate", "0.8.0")).toBeNull()
   expect(await f.take("calibrate")).toBeNull()
   expect((await f.take("calibrate", "0.7.0")).task.id).toBe(waiting)
+})
+
+test("the recovery worker reports the pinned 0.7 package and never offers to start a pass or a timer", async () => {
+  const calls: string[] = []
+  const unexpected = () => { throw new Error("An idle recovery turn must not read files or run inference") }
+  const result = await runManagedTurn({
+    deployment: new URL("https://fixture.convex.cloud"), worker: "machine", token: async () => "fixture",
+    cacheRoot: ".files/unused", filesForRun: unexpected, skillSync: unexpected,
+    jev: { model: "fixture", apiKey: unexpected }, writer: { runsOn: "fixture", write: unexpected },
+    request: (async (url: string | URL | Request, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture")
+      const call = JSON.parse(String(init?.body))
+      calls.push(call.path)
+      if (call.path === "workers:take") {
+        expect(call.args).toEqual([{
+          worker: "machine", leaseMs: 120_000, packageVersions: { skillRefinement: "0.7.0" },
+          steps: ["classify", "draft", "choose", "ab", "judge", "install"].map(step => ({ workflow, step })),
+        }])
+      }
+      return Response.json({ status: "success", value: call.path === "workers:budgets" ? [] : null })
+    }) as typeof fetch,
+  })
+  expect(calls).toEqual(["workers:budgets", "workers:take"])
+  expect(result.worked).toBe(false)
 })

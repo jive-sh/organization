@@ -29,8 +29,10 @@ or the organization runs it (self-hosted), as the organization chose when it was
     `packageVersions.skillRefinement` matches the registered version. Intake can continue while workers upgrade.
     Calibration writes `progress.json` for later steps in 0.8.0. When changing versions, registration allows queued
     feedback, rerun requests and timer turns, but stops if a step is running or interrupted or work waits between steps.
-    Finish that work with a worker reporting the registered version, then retry the deployment. The original 0.7.0
-    worker omits the version, so it cannot claim tasks once the new server code is live. For a rollback, keep
+    If a 0.7.0 pass advances during deployment, wait for its active step to finish. If later steps remain queued,
+    the managed host can use `runManagedTurn` from `src/recovery/skillRefinement.ts` with its usual credentials,
+    file store and inference services. This entry point runs the pinned 0.7.0 worker, adds its version to each
+    claim and excludes calibration and timer turns. Retry deployment once the remaining steps finish. For a rollback, keep
     both checks and change the workflow package pin. Redeploying 0.16.1 would remove both checks.
     Only Judge uses Convex State Machines. The diagram routes `draftAgain` to Draft, `winner` to Install and
     `noWinner` and `failed` to their respective end states. To disable review only, remove `review` from this definition in
