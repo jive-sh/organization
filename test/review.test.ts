@@ -123,14 +123,20 @@ test("only skill refinement migrates, preserves live work and rolls back across 
   const activity = makeFunctionReference<"query">("workflowView:activityRuntime")
   const args = { workflow, asOf: Date.now() }
   await expect(t.query(activity, args)).rejects.toThrow("WorkflowAccessRefused")
-  expect(await member.query(activity, args)).toMatchObject({
-    workflow: { running: [{ id: first }], queued: [{ id: second }] },
-    steps: { judge: { running: [{ id: first }] } },
+  const live = await member.query(activity, args)
+  expect(live).toMatchObject({
+    workflow: { running: [{ id: first }], queued: [{ id: second }], windows: { 168: { completed: 0 } } },
+    steps: { judge: { running: [{ id: first }] }, calibrate: { queued: [{ id: second }] } },
   })
   await finish(judge, "draftAgain")
   await finish(await draft(first), "winner")
   await finish(await take("install", first), "installed")
   expect((await read(first))?.endedAs).toBe("installed")
+  expect(await member.query(activity, { workflow, asOf: Date.now() })).toMatchObject({
+    workflow: { running: [], queued: [{ id: second }], windows: { 168: { completed: 1 } } },
+    steps: { judge: { windows: { 168: { completed: 1 } } } },
+    ends: { installed: { windows: { 168: { completed: 1 } } } },
+  })
   await finish(await start(second), "noWinner")
   expect((await read(second))?.endedAs).toBe("noWinner")
   const third = await create("failure")

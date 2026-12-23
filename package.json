@@ -32,7 +32,7 @@
   "scripts": {
     "jive:cicd:get-config": "jive-organization cicd get-config",
     "jive:cicd:build": "jive-organization cicd build",
-    "jive:cicd:audit": "jive-organization cicd audit && bun test test/compute-cutover.test.ts test/review.test.ts && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh",
+    "jive:cicd:audit": "jive-organization cicd audit && bun test test/compute-cutover.test.ts test/review.test.ts test/activity.test.ts && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh",
     "jive:cicd:deploy:plan": "jive-organization cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-organization cicd upload-artifacts",
     "jive:cicd:deploy": "bash ci/compute-dispatch.sh",
