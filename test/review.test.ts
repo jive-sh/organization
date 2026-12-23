@@ -5,11 +5,52 @@ import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generat
 import platformSchema from "@jive-sh/workflow-platform/component/schema.ts"
 import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts"
 import * as worker from "@jive-sh/workflow-platform/component/worker.ts"
+import * as steps from "@jive-sh/workflow-platform/component/steps.ts"
 import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts"
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
+import { activityOfGraph } from "@jive-sh/workflow-platform"
 import { workflows as installed } from "../src/convex/installedWorkflows"
 import * as installation from "../src/convex/workflows"
+import * as workflowView from "../src/convex/workflowView"
+import { organization } from "../src/convex/organization"
 import schema from "../src/convex/schema"
+
+test("comment answering registers the original worker and diagram without a style classifier", async () => {
+  const workflow = "commentAnswering"
+  const t = convexTest(schema, {
+    "./app/_generated/api.ts": async () => ({}),
+    "./app/workflows.ts": async () => installation,
+    "./app/workflowView.ts": async () => workflowView,
+  })
+  t.registerComponent(workflow, platformSchema, {
+    "./platform/_generated/api.ts": async () => ({}),
+    "./platform/workflows.ts": async () => workflows,
+    "./platform/tasks.ts": async () => tasks,
+    "./platform/worker.ts": async () => worker,
+  })
+  await t.mutation(makeFunctionReference<"mutation">("workflows:registerOne"), {
+    workflow, hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
+  })
+  const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" })
+  const registered = await member.query(makeFunctionReference<"query">("workflowView:workflow"), { workflow })
+  expect(registered.package).toEqual({
+    name: "jive-agentic-workflow-comment-answering", version: "0.4.0",
+    repository: "https://github.com/jive-sh/jive-agentic-workflow-comment-answering",
+  })
+  const activity = activityOfGraph(registered.graph)
+  expect(activity.steps).toHaveLength(9)
+  expect(activity.steps.every(step => step.description)).toBe(true)
+  expect(activity.steps.find(step => step.id === "decide")?.question).toBe("What needs a response?")
+  expect(activity.steps.some(step => step.id === "checkStyle")).toBe(false)
+  expect(registered.graph.resources).toBeUndefined()
+  const component = componentsGeneric()[workflow] as unknown as ComponentApi
+  const fields = { source: "workflow-diagram", event: "comment", comment: "first" }
+  const id = await t.mutation(component.tasks.create, { workflow, fields })
+  const run = await t.mutation(component.worker.take, {
+    worker: "original", steps: [{ workflow, step: "decide" }], leaseMs: 60_000,
+  })
+  expect(run?.task).toMatchObject({ id, fields })
+})
 
 test("only skill refinement migrates, preserves live work and rolls back across a running judge", async () => {
   const workflow = skillRefinement.name
@@ -17,12 +58,14 @@ test("only skill refinement migrates, preserves live work and rolls back across 
   const t = convexTest(schema, {
     "./app/_generated/api.ts": async () => ({}),
     "./app/workflows.ts": async () => installation,
+    "./app/workflowView.ts": async () => workflowView,
   })
   t.registerComponent(workflow, platformSchema, {
     "./platform/_generated/api.ts": async () => ({}),
     "./platform/workflows.ts": async () => workflows,
     "./platform/tasks.ts": async () => tasks,
     "./platform/worker.ts": async () => worker,
+    "./platform/steps.ts": async () => steps,
     "./platform/proof.ts": async () => ({
       decisions: queryGeneric({ args: {}, handler: async ctx =>
         (await ctx.db.query("reviews").collect()).map(row => row.state.kind) }),
@@ -31,7 +74,16 @@ test("only skill refinement migrates, preserves live work and rolls back across 
   const component = componentsGeneric()[workflow] as unknown as ComponentApi & {
     proof: { decisions: FunctionReference<"query", "internal", {}, string[]> }
   }
-  const graph = skillRefinement.graph
+  // The 0.6.1 registration predates activity metadata. Exercise replacing it in both directions.
+  const { title, events, steps: definitions, lines, ...base } = skillRefinement.graph
+  const graph = {
+    ...base,
+    events: events.map(event => event.kind === "task" || event.kind === "request"
+      ? { id: event.id, kind: event.kind }
+      : event),
+    steps: definitions.map(({ activity, ...step }) => step),
+    lines: lines.map(({ guard, ...line }) => line),
+  }
   const legacy = () => t.mutation(component.workflows.register, { graph })
   const enable = () => t.mutation(makeFunctionReference<"mutation">("workflows:registerOne"), {
     workflow, hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
@@ -64,6 +116,17 @@ test("only skill refinement migrates, preserves live work and rolls back across 
   const before = await Promise.all([read(first), read(second)])
   await enable()
   expect(await Promise.all([read(first), read(second)])).toEqual(before)
+  const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" })
+  const registered = makeFunctionReference<"query">("workflowView:workflow")
+  expect(title).toBe("Skill refinement")
+  expect((await member.query(registered, { workflow })).graph).toEqual(skillRefinement.graph)
+  const activity = makeFunctionReference<"query">("workflowView:activityRuntime")
+  const args = { workflow, asOf: Date.now() }
+  await expect(t.query(activity, args)).rejects.toThrow("WorkflowAccessRefused")
+  expect(await member.query(activity, args)).toMatchObject({
+    workflow: { running: [{ id: first }], queued: [{ id: second }] },
+    steps: { judge: { running: [{ id: first }] } },
+  })
   await finish(judge, "draftAgain")
   await finish(await draft(first), "winner")
   await finish(await take("install", first), "installed")
@@ -77,6 +140,7 @@ test("only skill refinement migrates, preserves live work and rolls back across 
   const pending = await start(last)
   const retained = await Promise.all([read(first), read(second), read(last)])
   await legacy()
+  expect((await member.query(registered, { workflow })).graph).toEqual(graph)
   expect(await Promise.all([read(first), read(second), read(last)])).toEqual(retained)
   await finish(pending, "noWinner")
   expect((await read(last))?.endedAs).toBe("noWinner")

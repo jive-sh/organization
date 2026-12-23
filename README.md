@@ -15,7 +15,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
     calls, `workers.ts` what the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
     task of `commentAnswering` in the same transaction. Its steps run on no worker yet, so its tasks wait at Decide.
-  - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.6.1) is one workflow with three triggers: a
+  - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.7.0) is one workflow with three triggers: a
     feedback item a member's machine adds (`workers.ts`), a request to run an item again, and a 5-minute timer whose
     Requeue due step sends parked items back. Its steps run on the member's machine, and since 0.6.0 their generative
     calls go to the inference subscriptions configured on that machine, in their order, which the machine's worker
@@ -59,7 +59,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
     it is mounted as `cloudflare`, the name its component declares and the one Add connector writes. The legacy mount
     held no connection, and Convex keeps its unmounted tables. A Cloudflare sign-in also offers Workers and R2 buckets.
 - `workflowView.ts` is what a member sees of the workflows, with the token Jive's server signs for them: `list`, every
-  installed workflow with its counts and registered package, and the reads the Jive app's diagram makes (`workflow`, `counts`, `tasksAt`,
+  installed workflow with its counts and registered package, and the reads the Jive app's diagram makes (`workflow`, `activityRuntime`, `counts`, `tasksAt`,
   `stepStats`, `stepRuns`, `task`), an owner's `setBudgets`, and the organization's spending limit: a member reads it
   (`spendingLimit`) and an owner sets it (`setSpendingLimit`). While the newest reading of what the organization has spent
   is at or past the limit, no agent step of any workflow is given out. Registration attaches `workflows:timerTurnDue`
@@ -68,6 +68,10 @@ or the organization runs it (self-hosted), as the organization chose when it was
   `workflows:recordSpendingReading` is where they will be recorded. `proposals.ts` keeps proposed versions of its workflows beside them: members read them
   (`list`, `get`), and only the deployment's own key writes them (`put`, `remove`). Both are jive-abstract-organization
   0.9.0's.
+  The app reads the registered graph through `workflow` and requests live tasks and measurements separately through
+  `activityRuntime` with a workflow name and a Unix timestamp in milliseconds. The comment-answering package
+  supplies the diagram labels through `withoutStyleJudge`. The registered workflow and worker still come from
+  0.4.0 until the organization binds the classifier required by later versions.
 - `connectors.ts` holds the organization's connection inventory (`connectors:connections`) and the functions a job of
   one of jive-sh's repositories, or a person Jive signed a token for, calls on its connectors (`connectors:call`,
   `connectors:issue`, an owner's `connectors:allow`). `compute.ts` runs DigitalOcean workers and filesystems (`compute:run`,

@@ -2,6 +2,7 @@ import type { Workflow } from "@jive-sh/workflow-platform"
 import { Option } from "effect"
 import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows"
 import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows"
+import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering"
 import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows"
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
 import manifest from "../../package.json"
@@ -24,7 +25,8 @@ export const workflows: ReadonlyArray<Workflow.WorkflowDefinition<any, any>> = [
   fromInstalledPackage(computeCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
   // The manifest binds the worker pool. The proof stays idle without its filesystem.
   fromInstalledPackage(computeMountCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
-  fromInstalledPackage(commentAnswering, "jive-agentic-workflow-comment-answering", "https://github.com/jive-sh/jive-agentic-workflow-comment-answering"),
+  // The original 0.4.0 definition carries its own worker provenance. No style classifier is bound here.
+  withoutStyleJudge(commentAnswering.graph),
   {
     ...fromInstalledPackage(skillRefinement, "jive-agentic-workflow-skill-refinement", "https://github.com/jive-sh/jive-agentic-workflow-skill-refinement"),
     review: { step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" },
