@@ -2,6 +2,7 @@ import { expect, setSystemTime, test } from "bun:test"
 import { defineTestApp, type ComponentRegistration } from "convex-test"
 import type { ApiFromModules } from "convex/server"
 import { v } from "convex/values"
+import { Option } from "effect"
 import { activityOfGraph, lineIdOf, noSpend, nothingUsed } from "@jive-sh/workflow-platform"
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
 import { mutation } from "@jive-sh/workflow-platform/component/_generated/server.js"
@@ -10,6 +11,7 @@ import * as steps from "@jive-sh/workflow-platform/component/steps.ts"
 import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts"
 import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts"
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
+import { skillRefinement as previous } from "previous-skill-refinement/workflows"
 import { organization } from "../src/convex/organization"
 import schema from "../src/convex/schema"
 import * as installation from "../src/convex/workflows"
@@ -72,9 +74,7 @@ test("members see numeric Skill refinement activity with 3,162 legacy step runs 
   const hour = 3_600_000
   try {
     setSystemTime(asOf - 48 * hour)
-    await t.mutation(internal.workflows.registerOne, {
-      workflow, hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
-    })
+    await t.mutation(component.workflows.register, { graph: previous.graph, package: Option.getOrThrow(previous.package) })
     // 1,230 single-step timer turns and 966 two-step feedback tasks.
     for (const batch of [{ isTimer: true, total: 1230, age: 48 }, { isTimer: false, total: 966, age: 2 }]) {
       setSystemTime(asOf - batch.age * hour)
@@ -84,6 +84,9 @@ test("members see numeric Skill refinement activity with 3,162 legacy step runs 
     }
     setSystemTime(asOf - 60_000)
     for (let i = 0; i < 4; i++) await t.mutation(component.tasks.create, { workflow, fields: { item: String(i) } })
+    await t.mutation(internal.workflows.registerOne, {
+      workflow, hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
+    })
     const counts = await member.query(api.workflowView.counts, { workflow })
     const runtime = await member.query(api.workflowView.activityRuntime, { workflow, asOf })
     expect(runtime.workflow.queued).toHaveLength(4)

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { componentsGeneric, makeFunctionReference, queryGeneric, type FunctionReference } from "convex/server"
 import { convexTest } from "convex-test"
+import { Option } from "effect"
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
 import platformSchema from "@jive-sh/workflow-platform/component/schema.ts"
 import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts"
@@ -52,7 +53,7 @@ test("comment answering registers the original worker and diagram without a styl
   expect(run?.task).toMatchObject({ id, fields })
 })
 
-test("only skill refinement migrates, preserves live work and rolls back across a running judge", async () => {
+test("only skill refinement uses review and a same-version registration preserves a running judge", async () => {
   const workflow = skillRefinement.name
   expect(installed.filter(definition => definition.review).map(definition => definition.name)).toEqual([workflow])
   const t = convexTest(schema, {
@@ -74,7 +75,7 @@ test("only skill refinement migrates, preserves live work and rolls back across 
   const component = componentsGeneric()[workflow] as unknown as ComponentApi & {
     proof: { decisions: FunctionReference<"query", "internal", {}, string[]> }
   }
-  // The 0.6.1 registration predates activity metadata. Exercise replacing it in both directions.
+  // Changing only activity metadata and review settings needs no change of worker.
   const { title, events, steps: definitions, lines, ...base } = skillRefinement.graph
   const graph = {
     ...base,
@@ -84,7 +85,7 @@ test("only skill refinement migrates, preserves live work and rolls back across 
     steps: definitions.map(({ activity, ...step }) => step),
     lines: lines.map(({ guard, ...line }) => line),
   }
-  const legacy = () => t.mutation(component.workflows.register, { graph })
+  const legacy = () => t.mutation(component.workflows.register, { graph, package: Option.getOrThrow(skillRefinement.package) })
   const enable = () => t.mutation(makeFunctionReference<"mutation">("workflows:registerOne"), {
     workflow, hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
   })
@@ -100,6 +101,7 @@ test("only skill refinement migrates, preserves live work and rolls back across 
   const draft = async (task: string) => {
     await finish(await take("draft", task), "drafted")
     await finish(await take("choose", task), "chosen")
+    await finish(await take("retire", task), "retired")
     await finish(await take("ab", task), "written")
     return take("judge", task)
   }

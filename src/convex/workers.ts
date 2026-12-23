@@ -15,6 +15,7 @@ export const access: WorkerAccessInput = {
   ...computeScope,
   organization,
   module: "workers",
+  requirePackageVersionFor: ["skillRefinement"],
   feedback: {
     workflow: "skillRefinement",
     fieldsOf: ({ item, machine, earlierTries }) => ({ item, machine, earlierTries }),
