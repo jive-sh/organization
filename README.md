@@ -15,25 +15,35 @@ or the organization runs it (self-hosted), as the organization chose when it was
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
     calls, `workers.ts` what the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
     task of `commentAnswering` in the same transaction. Its steps run on no worker yet, so its tasks wait at Decide.
-  - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.8.0) has three triggers. It accepts a
+  - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.9.1) has three triggers. It accepts a
     feedback item a member's machine adds (`workers.ts`), a request to run an item again, and a 5-minute timer whose
-    Requeue due step sends parked items back. Its steps run on the member's machine, and since 0.6.0 their generative
-    calls go to the inference subscriptions configured on that machine, in their order, which the machine's worker
-    supplies. Since 0.12.0 the organization installs no separate `skillRefinementRetries`, and the managed worker grant
+    Requeue due step sends parked items back. The package orders the writer and decision models. On each
+    claim the member's machine reports which exact models and subscriptions it can use. The first available
+    choice in package order wins. An agent that also needs Jev must offer both. The five names in
+    `workerModelResources` in `src/convex/installed.ts` apply only to Skill refinement and grant no remote
+    connector access. Members can see the latest unexpired report for their own account. A saved report cannot
+    authorize a claim. The managed worker grant
     at `/worker/token` names only `skillRefinement`; the workflow platform starts a timer turn only while no earlier
     turn of that timer waits to be taken, and shows the workflow's description, from its diagram, at the top of its
     page. Since 0.14.0 a step Claude or Jev could not do fails its run as an outside failure: `workers:fail` passes the
     worker's `outside` on (jive-abstract-organization 0.26.0), and workflow platform 2.5.0 counts it as no try and keeps
     the item's place in its queue until the service's reset.
-    Deploy the organization before starting the 0.8.0 worker. On each claim, `workers:take` checks that
-    `packageVersions.skillRefinement` matches the registered version. Intake can continue while workers upgrade.
-    Calibration writes `progress.json` for later steps in 0.8.0. When changing versions, registration allows queued
-    feedback, rerun requests and timer turns, but stops if a step is running or interrupted or work waits between steps.
-    If a 0.7.0 pass advances during deployment, wait for its active step to finish. If later steps remain queued,
-    the managed host can use `runManagedTurn` from `src/recovery/skillRefinement.ts` with its usual credentials,
-    file store and inference services. This entry point runs the pinned 0.7.0 worker, adds its version to each
-    claim and excludes calibration and timer turns. Retry deployment once the remaining steps finish. For a rollback, keep
-    both checks and change the workflow package pin. Redeploying 0.16.1 would remove both checks.
+    Deploy the organization before starting a 0.9.1 worker. Each `workers:take` checks
+    `packageVersions.skillRefinement` against the registered package. Feedback, rerun requests and timer turns
+    can wait through a change of version. For the deployed 0.8.0 graph (`eb7880a6`) only, registration of
+    0.9.1 also accepts first-round entries from Classify to Draft, Draft to Choose or back to Draft,
+    Choose to Retire, Retire to A/B and A/B to Judge. It checks each task's fields and file references in
+    the registration transaction. The worker checks the saved file contents against their hashes on replay.
+    A missing input, an unknown queue, a running or interrupted step, or a queue too large to check stops
+    the upgrade. Both releases record example sources in the Install checkpoint. Registration sees only file
+    references, so an old Install entry must finish on its original worker before the upgrade.
+    A matching 0.8.0 worker can finish those tasks while registration is held. The older 0.7.0 worker
+    needs `src/recovery/skillRefinement.ts` to report its version. Neither may start a fresh pass during the upgrade.
+    Re-run the normal deployment when those tasks finish so registration completes and compute launches resume.
+    Before rolling back, finish any active or interrupted work on the current worker and retain both the
+    registration and claim checks. The old package requires its own compatible workflow platform.
+    `bun run prepare:legacy` stages unchanged Skill refinement 0.7.0 and 0.8.0 and Contents 0.3.0 sources
+    on platform 2.7.1 for CI and recovery. Installed workflows and Convex components use platform 4.0.2.
     Only Judge uses Convex State Machines. The diagram routes `draftAgain` to Draft, `winner` to Install and
     `noWinner` and `failed` to their respective end states. To disable review only, remove `review` from this definition in
     `src/convex/installedWorkflows.ts` and redeploy with the same platform version. Existing runs can finish and
@@ -198,7 +208,7 @@ filesystem is `jive-compute-test/compute-check-temporary` on the test attachment
 
 ## Tests
 
-`bun test test` runs against the anonymous local deployment `convex dev` writes to `.env.local`, and refuses any other.
+`bun run test` prepares the legacy workflow fixtures and runs against the anonymous local deployment `convex dev` writes to `.env.local`, and refuses any other.
 Start one with `CONVEX_AGENT_MODE=anonymous bunx convex dev` first. The test pushes the app to that local backend the way
 the deploy pushes to a self-hosted server, then checks that no one without its key can call any internal function, and
 that the public ones refuse a caller with no token.

@@ -4,14 +4,14 @@ import type { ApiFromModules } from "convex/server"
 import { v } from "convex/values"
 import { Option } from "effect"
 import { activityOfGraph, lineIdOf, noSpend, nothingUsed } from "@jive-sh/workflow-platform"
-import type { ComponentApi } from "workflow-component/component/_generated/component.js"
-import { mutation } from "workflow-component/component/_generated/server.js"
-import platformSchema from "workflow-component/component/schema.ts"
-import * as steps from "workflow-component/component/steps.ts"
-import * as tasks from "workflow-component/component/tasks.ts"
-import * as workflows from "workflow-component/component/workflows.ts"
+import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
+import { mutation } from "@jive-sh/workflow-platform/component/_generated/server.js"
+import platformSchema from "@jive-sh/workflow-platform/component/schema.ts"
+import * as steps from "@jive-sh/workflow-platform/component/steps.ts"
+import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts"
+import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts"
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
-import { skillRefinement as previous } from "previous-skill-refinement/workflows"
+import { skillRefinement as previous } from "../.files/legacy/v07/generated/workflows"
 import { organization } from "../src/convex/organization"
 import schema from "../src/convex/schema"
 import * as installation from "../src/convex/workflows"
@@ -46,7 +46,7 @@ const history = mutation({
         await ctx.db.insert("stepRuns", {
           ...run, step: "calibrate", budget: "agents", endState: "usable",
           takenFrom: { place: "line:" + feedback, enteredAt: now },
-          startedAt: now + 1000, endedAt: now + 2000,
+          startedAt: now + (i % 2 ? 500 : 1500), endedAt: now + 2000,
         })
       }
       await ctx.db.insert("stepRuns", {
@@ -119,6 +119,11 @@ test("members see numeric Skill refinement activity with 3,162 legacy step runs 
       expect(runtime.ends?.failed.windows[hours].completed).toBe(items)
       expect(runtime.edges[feedback].windows[hours]).toMatchObject({ count: admitted + 4, finishedThrough: items })
       expect(runtime.edges[usable].windows[hours]).toMatchObject({ count: admitted, finishedThrough: items })
+      expect(runtime.steps.calibrate.windows[hours].time).toEqual(items
+        ? { total: items * 1000, average: 1000, p50: 500, p90: 1500, p99: 1500 } : null)
+      expect(runtime.edges[feedback].windows[hours].wait).toEqual(items
+        ? { total: items * 1000, average: 1000, p50: 500, p90: 1500, p99: 1500 } : null)
+      expect(runtime.steps.requeueDue.windows[hours].time?.average).toBe(turns ? 1000 : undefined)
       const expected = new Map(Object.entries({
         requeueDue: { completed: turns, finishedThrough: turns },
         calibrate: { completed: admitted, finishedThrough: items },

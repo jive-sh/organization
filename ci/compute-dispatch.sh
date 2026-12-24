@@ -46,11 +46,12 @@ jq -e '.name == "jive-sh-organization" and .jive.organization.name == "jive-sh" 
 phase=release
 # No preliminary filesystem-only package may authorize a cutover or a paid proof.
 jq -e --arg c "$attachment" --arg p "$pool" '
-  .dependencies["@jive-sh/workflow-platform"] == "2.7.1" and
-  .dependencies["jive-abstract-organization"] == "0.30.0" and
-  .dependencies["jive-agentic-workflow-skill-refinement"] == "0.8.0" and
-  .dependencies["jive-agentic-workflow-comment-answering"] == "0.6.0" and
-  .dependencies["jive-agentic-workflow-compute-check"] == "0.4.0" and
+  .dependencies["@jive-sh/workflow-platform"] == "4.0.2" and
+  .dependencies["jive-abstract-organization"] == "0.31.0" and
+  .dependencies["jive-agentic-workflow-skill-refinement"] == "0.9.1" and
+  .dependencies["jive-agentic-workflow-command-doc-maintenance"] == "0.4.0" and
+  .dependencies["jive-agentic-workflow-comment-answering"] == "0.7.0" and
+  .dependencies["jive-agentic-workflow-compute-check"] == "0.5.0" and
   .dependencies["jive-abstract-resource-provider-compute"] == "0.3.0" and
   .dependencies["jive-connector-digitalocean"] == "0.3.1" and
   [.jive.organization.namedResources[] | select(.name == "computeCheckWorkers")] ==

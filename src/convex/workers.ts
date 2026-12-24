@@ -2,7 +2,7 @@ import { computeScope } from "./computeScope"
 import { makeFunctionReference } from "convex/server"
 import { workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js"
 import { comments } from "./comments"
-import { organization } from "./organization"
+import { organization, workerModelResources } from "./installed"
 
 const internal = (name: string, module = "workflows") => makeFunctionReference<any>(`${module}:${name}`) as any
 
@@ -15,6 +15,7 @@ export const access: WorkerAccessInput = {
   ...computeScope,
   organization,
   module: "workers",
+  workerModelResources,
   requirePackageVersionFor: ["skillRefinement"],
   feedback: {
     workflow: "skillRefinement",

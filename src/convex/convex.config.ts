@@ -1,6 +1,6 @@
 import { computeScope } from "./computeScope"
 import { defineApp } from "convex/server"
-import workflowPlatform from "workflow-component/component/convex.config.js"
+import workflowPlatform from "@jive-sh/workflow-platform/component/convex.config.js"
 import { connectorAppEnv, installConnectors, installWorkflows } from "jive-abstract-organization/app/index.js"
 import backendHostConvex from "jive-connector-convex/convex.config.js"
 import computeDigitalOcean from "jive-connector-digitalocean/convex.config.js"

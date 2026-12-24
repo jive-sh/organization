@@ -12,6 +12,11 @@ import { jiraIdentity } from "jive-connector-jira"
 
 export { organization } from "./organization"
 
+// These declarations are supplied by a version-matched managed device. No connector connection is granted.
+export const workerModelResources = {
+  skillRefinement: ["writer1", "writer2", "writer3", "writer4", "jev"],
+} as const
+
 /**
  * The names of the workflows the organization runs, each package's from its `<package>/workflow-names`, a module that
  * imports nothing. `convex.config.ts` installs one component per name, and Convex evaluates that config within one

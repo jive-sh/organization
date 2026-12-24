@@ -42,7 +42,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "register", "registerOne", "registerDefinition", "remove", "setBudgets", "provisionResource", "bindResource", "unbindResource", "unboundResources", "resourceRequirements", "createTask", "moveToFront",
       "requeueTask", "setTaskFields", "task", "counts", "installedWorkflows", "tasksAt", "stepStats", "workflow", "budgets", "spendingLimit", "recordSpendingReading", "take", "complete",
       "findTasks", "prune", "stepRuns", "fail", "heartbeat", "timerTurnDue", "startSubWorkflowTasks", "subWorkflowTaskEnded", "sweepSubWorkflowTasks",
-      "resourceOfRun", "callResource",
+      "resourceOfRun", "callResource", "modelGroups",
     ]
     const compute = ["prepare", "prepareComponent", "wake", "launch", "worker", "claim", "settle", "launched"]
     const proof = ["begin", "arm", "allocated", "submit", "disable", "finish"].map((name) => `computeProof:${name}`)
@@ -54,7 +54,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       ]) await expect(call()).rejects.toThrow("Could not find public function")
     }
     // A member reads the workflows and their proposals; anyone else is refused, and no one but the deployment writes a proposal.
-    for (const [path, args] of [["workflowView:list", {}], ["workflowView:counts", { workflow: "computeCheck" }], ["workflowView:spendingLimit", {}], ["workflowView:workflowPause", {}], ["proposals:list", { workflow: "computeCheck" }], ["workflows:requirements", { workflow: "computeCheck" }]] as const)
+    for (const [path, args] of [["workflowView:list", {}], ["workflowView:workflow", { workflow: "skillRefinement" }], ["workflowView:activityRuntime", { workflow: "skillRefinement", asOf: Date.now() }], ["workflowView:counts", { workflow: "computeCheck" }], ["workflowView:spendingLimit", {}], ["workflowView:workflowPause", {}], ["proposals:list", { workflow: "computeCheck" }], ["workflows:requirements", { workflow: "computeCheck" }]] as const)
       await expect(newClient().query(makeFunctionReference<"query">(path), args)).rejects.toThrow("WorkflowAccessRefused")
     // Only an owner changes workflow controls.
     await expect(newClient().mutation(makeFunctionReference<"mutation">("workflowView:setSpendingLimit"), { limit: 0 })).rejects.toThrow("WorkflowAccessRefused")

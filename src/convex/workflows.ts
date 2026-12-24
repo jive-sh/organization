@@ -1,7 +1,7 @@
 import { componentsGeneric } from "convex/server"
 import { machineLaunchUses, workflowFunctions } from "jive-abstract-organization/app/index.js"
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
-import { connectors, organization, workflowNames } from "./installed"
+import { connectors, organization, workerModelResources, workflowNames } from "./installed"
 import { workflows } from "./installedWorkflows"
 import { guardedRegistration } from "./skillRefinementRegistration"
 
@@ -17,6 +17,7 @@ import { guardedRegistration } from "./skillRefinementRegistration"
  */
 export const {
   requirements,
+  modelGroups,
   register,
   registerOne: registerDefinition,
   remove,
@@ -52,6 +53,6 @@ export const {
   sweepSubWorkflowTasks,
   resourceOfRun,
   callResource,
-} = workflowFunctions({ workflowNames, workflows, components: componentsGeneric(), connectors: { organization, installed: connectors }, otherUses: [machineLaunchUses] })
+} = workflowFunctions({ workflowNames, workflows, workerModelResources, components: componentsGeneric(), connectors: { organization, installed: connectors }, otherUses: [machineLaunchUses] })
 
 export const registerOne = guardedRegistration(skillRefinement)

@@ -1,6 +1,6 @@
 import { Option, Schema } from "effect"
-import { runManagedTurn as previousTurn } from "previous-skill-refinement"
-import { skillRefinement } from "previous-skill-refinement/workflows"
+import { runManagedTurn as previousTurn } from "../../.files/legacy/v07/index"
+import { skillRefinement } from "../../.files/legacy/v07/generated/workflows"
 
 const source = Option.getOrThrow(skillRefinement.package)
 const entrySteps = new Set(skillRefinement.graph.lines.flatMap(line =>
