@@ -133,17 +133,17 @@ test("0.7 work blocks registration until it finishes and keeps its A/B visit off
   const { run } = await f.take("judge", "0.7.0")
   await f.t.mutation(f.component.worker.complete, { workflow, run, endState: "noWinner" })
   const oldInput = lineIdOf({ from: { step: "choose", endState: "chosen" }, to: { step: "ab" } })
-  expect((await f.activity()).edges[oldInput].windows[24].finishedThrough).toBe(1)
+  expect((await f.activity()).edges[oldInput].windows[24]).toMatchObject({ finishedThrough: 1 })
   await f.change()
   const current = await f.activity()
   expect(current.edges[oldInput]).toBeUndefined()
   for (const hours of [24, 168] as const) {
     expect(current.workflow.windows[hours].completed).toBe(1)
     expect(current.ends?.noWinner.windows[hours].completed).toBe(1)
-    expect(current.steps.ab.windows[hours].finishedThrough).toBe(1)
+    expect(current.steps.ab.windows[hours]).toMatchObject({ finishedThrough: 1 })
     for (const from of [{ step: "draft", endState: "covered" }, { step: "retire", endState: "retired" }]) {
       const input = lineIdOf({ from, to: { step: "ab" } })
-      expect(current.edges[input].windows[hours].finishedThrough).toBe(0)
+      expect(current.edges[input].windows[hours]).toMatchObject({ finishedThrough: 0 })
     }
   }
 })
