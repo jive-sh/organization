@@ -2,12 +2,12 @@ import { expect, test } from "bun:test"
 import { componentsGeneric, makeFunctionReference, queryGeneric, type FunctionReference } from "convex/server"
 import { convexTest } from "convex-test"
 import { Option } from "effect"
-import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
-import platformSchema from "@jive-sh/workflow-platform/component/schema.ts"
-import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts"
-import * as worker from "@jive-sh/workflow-platform/component/worker.ts"
-import * as steps from "@jive-sh/workflow-platform/component/steps.ts"
-import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts"
+import type { ComponentApi } from "workflow-component/component/_generated/component.js"
+import platformSchema from "workflow-component/component/schema.ts"
+import * as tasks from "workflow-component/component/tasks.ts"
+import * as worker from "workflow-component/component/worker.ts"
+import * as steps from "workflow-component/component/steps.ts"
+import * as workflows from "workflow-component/component/workflows.ts"
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
 import { activityOfGraph } from "@jive-sh/workflow-platform"
 import { workflows as installed } from "../src/convex/installedWorkflows"
@@ -121,14 +121,19 @@ test("only skill refinement uses review and a same-version registration preserve
   const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" })
   const registered = makeFunctionReference<"query">("workflowView:workflow")
   expect(title).toBe("Skill refinement")
-  expect((await member.query(registered, { workflow })).graph).toEqual(skillRefinement.graph)
+  const current = await member.query(registered, { workflow })
+  expect(current.graph).toEqual(skillRefinement.graph)
+  expect(current.package).toEqual(Option.getOrThrow(skillRefinement.package))
   const activity = makeFunctionReference<"query">("workflowView:activityRuntime")
   const args = { workflow, asOf: Date.now() }
   await expect(t.query(activity, args)).rejects.toThrow("WorkflowAccessRefused")
   const live = await member.query(activity, args)
   expect(live).toMatchObject({
     workflow: { running: [{ id: first }], queued: [{ id: second }], windows: { 168: { completed: 0 } } },
-    steps: { judge: { running: [{ id: first }] }, calibrate: { queued: [{ id: second }] } },
+    steps: {
+      judge: { running: [{ id: first }], windows: { 168: { finishedThrough: 0 } } },
+      calibrate: { queued: [{ id: second }], windows: { 168: { completed: 1, finishedThrough: 0 } } },
+    },
   })
   await finish(judge, "draftAgain")
   await finish(await draft(first), "winner")
@@ -136,7 +141,7 @@ test("only skill refinement uses review and a same-version registration preserve
   expect((await read(first))?.endedAs).toBe("installed")
   expect(await member.query(activity, { workflow, asOf: Date.now() })).toMatchObject({
     workflow: { running: [], queued: [{ id: second }], windows: { 168: { completed: 1 } } },
-    steps: { judge: { windows: { 168: { completed: 1 } } } },
+    steps: { judge: { windows: { 168: { completed: 1, finishedThrough: 1 } } } },
     ends: { installed: { windows: { 168: { completed: 1 } } } },
   })
   await finish(await start(second), "noWinner")

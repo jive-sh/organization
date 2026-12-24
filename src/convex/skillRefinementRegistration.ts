@@ -1,5 +1,5 @@
 import { workforceHooksValidator, type Workflow } from "@jive-sh/workflow-platform"
-import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
+import type { ComponentApi } from "workflow-component/component/_generated/component.js"
 import { componentsGeneric, internalMutationGeneric, makeFunctionReference } from "convex/server"
 import { ConvexError, v } from "convex/values"
 import { Option } from "effect"

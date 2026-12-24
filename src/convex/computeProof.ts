@@ -1,7 +1,7 @@
 import { componentsGeneric, internalActionGeneric, internalMutationGeneric, internalQueryGeneric, type GenericMutationCtx, type GenericQueryCtx, makeFunctionReference, type DataModelFromSchemaDefinition, type FunctionReference, type FunctionReturnType, type MutationBuilder, type QueryBuilder } from "convex/server"
 import { v, type Infer } from "convex/values"
 import { computeTakeAllowed } from "@jive-sh/workflow-platform"
-import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
+import type { ComponentApi } from "workflow-component/component/_generated/component.js"
 import manifest from "../../package.json"
 import { computeScope } from "./computeScope"
 import { workflows } from "./installedWorkflows"
