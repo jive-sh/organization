@@ -21,7 +21,7 @@
         "jive-connector-github": "0.4.0",
         "jive-connector-jira": "0.1.2",
         "jive-connector-npm": "0.2.3",
-        "workflow-component": "npm:@jive-sh/workflow-platform@3.2.0",
+        "workflow-component": "npm:@jive-sh/workflow-platform@3.2.2",
       },
       "devDependencies": {
         "@types/bun": "1.4.4",
@@ -232,7 +232,7 @@
 
     "validate-npm-package-name": ["validate-npm-package-name@8.0.0", "", {}, "sha512-SCv6OOV6Xj2/3cXy3dGmADluJTNcL3o7hZAglNPTe+WYuEuvxgJzxPrSDLZhF+CwyQOubqgecjMmTJGMVLWjYQ=="],
 
-    "workflow-component": ["@jive-sh/workflow-platform@3.2.0", "", { "dependencies": { "@convex-dev/state-machines": "0.2.1" }, "peerDependencies": { "convex": "^1.51.0", "effect": "^4.1.7", "elkjs": "^0.12.2" }, "optionalPeers": ["elkjs"] }, "sha512-eXZfRMMaYsWfN8brirwPGoLwm3braOtBel2NXyH6jJnZ6ESG9WF41wwVn0gNTLC5O7h06kSQ79uBTFGkakpsEQ=="],
+    "workflow-component": ["@jive-sh/workflow-platform@3.2.2", "", { "dependencies": { "@convex-dev/state-machines": "0.2.1" }, "peerDependencies": { "convex": "^1.51.0", "effect": "^4.1.7", "elkjs": "^0.12.2" }, "optionalPeers": ["elkjs"] }, "sha512-A/iFU3Gvw3TFpUf/SsUmXdUO2CMpyIrunUfnWg93NEL831nHKMWEM6MQep7iyqK/OB2axIHUZ31kiebG18S8kw=="],
 
     "ws": ["ws@8.21.0", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g=="],
 

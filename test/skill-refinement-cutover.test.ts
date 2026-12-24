@@ -7,6 +7,7 @@ import type { ComponentApi } from "workflow-component/component/_generated/compo
 import * as events from "workflow-component/component/events.ts"
 import * as places from "workflow-component/component/places.ts"
 import platformSchema from "workflow-component/component/schema.ts"
+import * as steps from "workflow-component/component/steps.ts"
 import * as tasks from "workflow-component/component/tasks.ts"
 import * as worker from "workflow-component/component/worker.ts"
 import * as workflows from "workflow-component/component/workflows.ts"
@@ -18,6 +19,7 @@ import schema from "../src/convex/schema"
 import { guardedRegistration } from "../src/convex/skillRefinementRegistration"
 import * as workers from "../src/convex/workers"
 import * as installation from "../src/convex/workflows"
+import * as workflowView from "../src/convex/workflowView"
 import { runManagedTurn } from "../src/recovery/skillRefinement"
 
 const workflow = skillRefinement.name
@@ -26,6 +28,7 @@ const register: ComponentRegistration<ComponentApi> = (t, name) => t.registerCom
   "./platform/_generated/api.ts": async () => ({}),
   "./platform/events.ts": async () => events,
   "./platform/places.ts": async () => places,
+  "./platform/steps.ts": async () => steps,
   "./platform/tasks.ts": async () => tasks,
   "./platform/worker.ts": async () => worker,
   "./platform/workflows.ts": async () => workflows,
@@ -44,7 +47,7 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade") {
   const app = defineTestApp({ schema, components: { skillRefinement: { register } } })
   const component = app.components.skillRefinement
   const { api, internal, createTest } = app.defineModules({
-    workflows: direction === "upgrade" ? installation : rollback, workers,
+    workflows: direction === "upgrade" ? installation : rollback, workers, workflowView,
   })
   const t = createTest({ transactionLimits: true })
   const before = direction === "upgrade" ? previous : skillRefinement
@@ -70,6 +73,8 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade") {
   }
   return {
     t, component, take, create, queued, tick,
+    activity: () => t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" })
+      .query(api.workflowView.activityRuntime, { workflow, asOf: Date.now() }),
     change: () => t.mutation(internal.workflows.registerOne, { workflow, hooks }),
     read: (task: string) => t.query(component.tasks.get, { task }),
     counts: () => t.query(component.workflows.counts, { workflow }),
@@ -107,7 +112,7 @@ test("the published 0.7 queues, files, budgets and five-minute turn survive regi
   expect((await f.take("requeueDue", "0.8.0")).task.id).toBe(before[3][0]!.task)
 })
 
-test("running calibration, later queues and the removed Choose to A/B input all block registration without edits", async () => {
+test("0.7 work blocks registration until it finishes and keeps its A/B visit off both new 0.8 inputs", async () => {
   const f = await fixture()
   const task = await f.create("task")
   const unchanged = async () => {
@@ -124,6 +129,22 @@ test("running calibration, later queues and the removed Choose to A/B input all 
     await unchanged()
     await f.t.mutation(f.component.worker.complete, { workflow, run, endState })
     await unchanged()
+  }
+  const { run } = await f.take("judge", "0.7.0")
+  await f.t.mutation(f.component.worker.complete, { workflow, run, endState: "noWinner" })
+  const oldInput = lineIdOf({ from: { step: "choose", endState: "chosen" }, to: { step: "ab" } })
+  expect((await f.activity()).edges[oldInput].windows[24].finishedThrough).toBe(1)
+  await f.change()
+  const current = await f.activity()
+  expect(current.edges[oldInput]).toBeUndefined()
+  for (const hours of [24, 168] as const) {
+    expect(current.workflow.windows[hours].completed).toBe(1)
+    expect(current.ends?.noWinner.windows[hours].completed).toBe(1)
+    expect(current.steps.ab.windows[hours].finishedThrough).toBe(1)
+    for (const from of [{ step: "draft", endState: "covered" }, { step: "retire", endState: "retired" }]) {
+      const input = lineIdOf({ from, to: { step: "ab" } })
+      expect(current.edges[input].windows[hours].finishedThrough).toBe(0)
+    }
   }
 })
 
