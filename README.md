@@ -93,10 +93,23 @@ or the organization runs it (self-hosted), as the organization chose when it was
   0.4.0 until the organization binds the classifier required by later versions.
 - `connectors.ts` holds the organization's connection inventory (`connectors:connections`) and the functions a job of
   one of jive-sh's repositories, or a person Jive signed a token for, calls on its connectors (`connectors:call`,
-  `connectors:issue`, an owner's `connectors:allow`). `compute.ts` runs DigitalOcean workers and filesystems (`compute:run`,
-  `get`, `remove`, `createFilesystem`, `removeFilesystem`, an owner's `allow`), and `http.ts` takes each worker's report at
-  `/connectors/compute/digitalocean/worker-report`. Existing member actions `compute:createVolume` and
-  `compute:removeVolume` and their CI aliases retain the same caller checks. Workflows get only their declared bindings.
+  `connectors:issue`, an owner's `connectors:allow`). `connectors:groups` returns v1 `passkeySetup` status on connected
+  npm accounts (`tfaSetupUrl`, `signerConfigured`, `verified`, `verifiedAt`), and an owner marks an npm connection's
+  passkey verified through `connectors:markPasskeyVerified`. `compute.ts` runs DigitalOcean workers and filesystems
+  (`compute:run`, `get`, `remove`, `createFilesystem`, `removeFilesystem`, an owner's `allow`), and `http.ts` takes
+  each worker's report at `/connectors/compute/digitalocean/worker-report`. Existing member actions
+  `compute:createVolume` and `compute:removeVolume` and their CI aliases retain the same caller checks. Workflows get
+  only their declared bindings.
+- `keys.ts` exports the organization's passkey (P-256) and SSH (Ed25519) key storage and signing APIs
+  (`keyFunctions({ organization })`, backed by `keyTables` in `schema.ts`, `jive-abstract-organization` 0.33.0). Private
+  keys stay sealed under `CONNECTION_KEY` and never leave this Convex deployment. On deploy, `keys:initialize`
+  idempotently generates the organization's P-256 passkey root key and Ed25519 SSH key if missing without rotating
+  existing keys, and `connectors:configurePasskeySigners` registers an internal Convex `FunctionHandle` for
+  `keys:signPasskeyInternal` on `packageRegistryNpm` (`jive-connector-npm` 0.3.0) so npm passkey assertions sign
+  in-process with no HTTP loopback.
+- `npmTrust.ts` provides read-only npm trusted-publisher status (`npmTrust:list`, `npmTrust:eligible`) and deploy-time
+  audited grant enrolment (`npmTrust:syncApprovedGrants`). The retired manual approval-session polling actions and
+  single-package first-release pilot have been removed.
 - The workflow platform starts workers through the existing `computeDigitalOcean` connector. On activation,
   the platform schedules `computeLauncher:wake` once per minute. Each wake starts a launch turn and schedules the next wake. The app supplies the installed workflows, bindings and
   token issuer. The platform records each launch in `computeLaunches`, counts live workers against the workflow’s limits,
