@@ -24,7 +24,7 @@ const routes = [
 export function canReadPending(current: { package?: WorkflowPackage; version: string }, target: WorkflowPackage) {
   return current.package?.name === name && current.package.repository === repository &&
     current.package.version === "0.8.0" && current.version === "eb7880a6" &&
-    target.name === name && target.repository === repository && target.version === "0.9.1"
+    target.name === name && target.repository === repository && target.version === "0.9.2"
 }
 
 /** Check file references in Convex. The worker still verifies the saved bytes against progressSha before replay. */

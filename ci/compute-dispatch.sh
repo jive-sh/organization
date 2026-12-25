@@ -48,7 +48,7 @@ phase=release
 jq -e --arg c "$attachment" --arg p "$pool" '
   .dependencies["@jive-sh/workflow-platform"] == "4.3.0" and
   .dependencies["jive-abstract-organization"] == "0.32.0" and
-  .dependencies["jive-agentic-workflow-skill-refinement"] == "0.9.1" and
+  .dependencies["jive-agentic-workflow-skill-refinement"] == "0.9.2" and
   .dependencies["jive-agentic-workflow-command-doc-maintenance"] == "0.4.0" and
   .dependencies["jive-agentic-workflow-comment-answering"] == "0.7.0" and
   .dependencies["jive-agentic-workflow-compute-check"] == "0.5.0" and
