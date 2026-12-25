@@ -64,10 +64,10 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     await expect(newClient().action(makeFunctionReference<"action">("workers:resourceCall"), { run: "x", resource: "source", module: "repositories", function: "get" })).rejects.toThrow("WorkerRefused")
     for (const path of ["proposals:put", "proposals:remove"])
       await expect(newClient().mutation(makeFunctionReference<"mutation">(path), {})).rejects.toThrow("Could not find public function")
-    for (const path of ["connectors:connections", "connectors:serverEnvironment", "pipelineSites:archiveSize"]) {
+    for (const path of ["connectors:connections", "connectors:serverEnvironment", "connectors:configurePasskeySigners", "pipelineSites:archiveSize", "keys:initialize", "keys:lookupPasskeyInternal", "keys:signPasskeyInternal", "keys:signSshInternal", "keys:_keyState", "keys:_storePasskeyKey", "keys:_storePasskeyCredential", "keys:_passkeyForSigning", "keys:_storeSshKey", "keys:_sshForSigning"]) {
       await expect(newClient().query(makeFunctionReference<"query">(path), {})).rejects.toThrow("Could not find public function")
     }
-    for (const path of ["connectors:connectFromVariable", "connectors:sealForImport"]) {
+    for (const path of ["connectors:connectFromVariable", "connectors:sealForImport", "connectors:configurePasskeySigners", "keys:initialize", "keys:signPasskeyInternal", "keys:signSshInternal"]) {
       await expect(newClient().action(makeFunctionReference<"action">(path), {})).rejects.toThrow("Could not find public function")
     }
     // Compute and site publishing answer a caller with no token only that it may not.
@@ -80,6 +80,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     // The CI gate's functions are public, and answer a caller with no token only that it may not.
     expect(await newClient().query(makeFunctionReference<"query">("connectors:caller"), {})).toMatchObject({ status: "refused" })
     expect(await newClient().action(makeFunctionReference<"action">("connectors:call"), { connection: "x:1", module: "repositories", function: "get" })).toMatchObject({ status: "refused" })
+    expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:markPasskeyVerified"), { connectionId: "packageRegistryNpm:1" })).toMatchObject({ status: "refused" })
     expect(await Bun.file(new URL("../.env.local", import.meta.url)).text()).toBe(envBefore)
   })
 })

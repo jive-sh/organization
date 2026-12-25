@@ -5,14 +5,31 @@ import { repositoryAccounts } from "./repositoryAccounts"
 
 /**
  * The functions over the organization's connectors. `connections` (the organization's own inventory),
- * `serverEnvironment` and `sealForImport` are internal. `call`, `issue` and `allow` are public,
- * for a job the CI gate lets in (`auth.config.ts`) or a person Jive signed a token for, and each connector checks the
- * caller's grant before it acts; `caller` says who the server takes the caller for, which the deploy checks with its
- * own job's token. `groups`, `startSignIn` and `pollSignIn` are the app's Connectors flow, for the organization's people.
+ * `serverEnvironment`, `configurePasskeySigners` and `sealForImport` are internal. `call`, `issue` and `allow` are
+ * public, for a job the CI gate lets in (`auth.config.ts`) or a person Jive signed a token for, and each connector
+ * checks the caller's grant before it acts; `caller` says who the server takes the caller for, which the deploy checks
+ * with its own job's token. `groups`, `request`, `startSignIn`, `pollSignIn`, `disconnect` and `markPasskeyVerified`
+ * are the app's Connectors flow, for the organization's people.
  *
- * npm remains connected on this deployment between deploys. Its repository pins and grants authorize npm publishing.
+ * npm remains connected on this deployment between deploys. Its repository pins and grants authorize npm publishing,
+ * and `configurePasskeySigners` wires `keys:signPasskeyInternal` into `packageRegistryNpm` on deploy.
  */
-export const { connections, serverEnvironment, call, issue, allow, caller, sealForImport, groups, request, startSignIn, pollSignIn, disconnect } = connectorFunctions({
+export const {
+  connections,
+  serverEnvironment,
+  configurePasskeySigners,
+  call,
+  issue,
+  allow,
+  caller,
+  sealForImport,
+  groups,
+  request,
+  startSignIn,
+  pollSignIn,
+  disconnect,
+  markPasskeyVerified,
+} = connectorFunctions({
   organization,
   installed: connectors,
   repositoryAccounts,
