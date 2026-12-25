@@ -15,7 +15,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
     calls, `workers.ts` what the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
     task of `commentAnswering` in the same transaction. Its steps run on no worker yet, so its tasks wait at Decide.
-  - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.9.2) has three triggers. It accepts a
+  - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.9.1) has three triggers. It accepts a
     feedback item a member's machine adds (`workers.ts`), a request to run an item again, and a 5-minute timer whose
     Requeue due step sends parked items back. The package orders the writer and decision models. On each
     claim the member's machine reports which exact models and subscriptions it can use. The first available
@@ -28,10 +28,10 @@ or the organization runs it (self-hosted), as the organization chose when it was
     page. Since 0.14.0 a step Claude or Jev could not do fails its run as an outside failure: `workers:fail` passes the
     worker's `outside` on (jive-abstract-organization 0.26.0), and workflow platform 2.5.0 counts it as no try and keeps
     the item's place in its queue until the service's reset.
-    Deploy the organization before starting a 0.9.2 worker (skill-sync 0.45.6). Each `workers:take` checks
+    Deploy the organization before starting a 0.9.1 worker. Each `workers:take` checks
     `packageVersions.skillRefinement` against the registered package. Feedback, rerun requests and timer turns
     can wait through a change of version. For the deployed 0.8.0 graph (`eb7880a6`) only, registration of
-    0.9.2 also accepts first-round entries from Classify to Draft, Draft to Choose or back to Draft,
+    0.9.1 also accepts first-round entries from Classify to Draft, Draft to Choose or back to Draft,
     Choose to Retire, Retire to A/B and A/B to Judge. It checks each task's fields and file references in
     the registration transaction. The worker checks the saved file contents against their hashes on replay.
     A missing input, an unknown queue, a running or interrupted step, or a queue too large to check stops
@@ -39,8 +39,6 @@ or the organization runs it (self-hosted), as the organization chose when it was
     references, so an old Install entry must finish on its original worker before the upgrade.
     A matching 0.8.0 worker can finish those tasks while registration is held. The older 0.7.0 worker
     needs `src/recovery/skillRefinement.ts` to report its version. Neither may start a fresh pass during the upgrade.
-    From a registered 0.9.1, registration of 0.9.2 keeps only waiting feedback, rerun requests and timer turns. An
-    item that is running or waits partway through the workflow must first finish on its 0.9.1 worker.
     Re-run the normal deployment when those tasks finish so registration completes and compute launches resume.
     Before rolling back, finish any active or interrupted work on the current worker and retain both the
     registration and claim checks. The old package requires its own compatible workflow platform.
