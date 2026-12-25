@@ -43,7 +43,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
     Before rolling back, finish any active or interrupted work on the current worker and retain both the
     registration and claim checks. The old package requires its own compatible workflow platform.
     `bun run prepare:legacy` stages unchanged Skill refinement 0.7.0 and 0.8.0 and Contents 0.3.0 sources
-    on platform 2.7.1 for CI and recovery. Installed workflows and Convex components use platform 4.0.2.
+    on platform 2.7.1 for CI and recovery. Installed workflows and Convex components use platform 4.3.0.
     Only Judge uses Convex State Machines. The diagram routes `draftAgain` to Draft, `winner` to Install and
     `noWinner` and `failed` to their respective end states. To disable review only, remove `review` from this definition in
     `src/convex/installedWorkflows.ts` and redeploy with the same platform version. Existing runs can finish and

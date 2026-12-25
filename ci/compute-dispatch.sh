@@ -46,8 +46,8 @@ jq -e '.name == "jive-sh-organization" and .jive.organization.name == "jive-sh" 
 phase=release
 # No preliminary filesystem-only package may authorize a cutover or a paid proof.
 jq -e --arg c "$attachment" --arg p "$pool" '
-  .dependencies["@jive-sh/workflow-platform"] == "4.0.2" and
-  .dependencies["jive-abstract-organization"] == "0.31.0" and
+  .dependencies["@jive-sh/workflow-platform"] == "4.3.0" and
+  .dependencies["jive-abstract-organization"] == "0.32.0" and
   .dependencies["jive-agentic-workflow-skill-refinement"] == "0.9.1" and
   .dependencies["jive-agentic-workflow-command-doc-maintenance"] == "0.4.0" and
   .dependencies["jive-agentic-workflow-comment-answering"] == "0.7.0" and
