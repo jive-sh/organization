@@ -7,8 +7,12 @@ import {
   makeFunctionReference,
   mutationGeneric,
   queryGeneric,
+  type DataModelFromSchemaDefinition,
+  type MutationBuilder,
+  type QueryBuilder,
 } from "convex/server"
 import { v } from "convex/values"
+import { Array, Option, Schema } from "effect"
 import {
   CI_CALLER_PATH,
   CI_DISCOVER_PATH,
@@ -23,6 +27,7 @@ import http from "../src/convex/http"
 import { organization } from "../src/convex/organization"
 import * as repositoryAccounts from "../src/convex/repositoryAccounts"
 import schema from "../src/convex/schema"
+import { at, NOTHING } from "./answers"
 
 const GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 const GITHUB_OWNER_ID = "999001"
@@ -42,6 +47,13 @@ const mapleComponentSchema = defineSchema({
   }).index("by_request", ["requestId"]),
 })
 
+type Model = DataModelFromSchemaDefinition<typeof mapleComponentSchema>
+const mapleQuery: QueryBuilder<Model, "public"> = queryGeneric
+const mapleMutation: MutationBuilder<Model, "public"> = mutationGeneric
+
+interface MetricCall { readonly connection: string; readonly caller: unknown; readonly args: unknown }
+const lastCallerOf = (calls: ReadonlyArray<MetricCall>) => Option.map(Array.last(calls), ({ caller }) => caller)
+
 const mapleProviderSchema = [
   {
     provider: "observability",
@@ -53,10 +65,10 @@ const mapleProviderSchema = [
         description: "Observability metrics",
         permissions: ["read"],
         requires: { create: "", get: "read", list: "read", update: "", remove: "" },
-        spec: null,
-        resource: null,
-        changes: null,
-        parent: null,
+        spec: NOTHING,
+        resource: NOTHING,
+        changes: NOTHING,
+        parent: NOTHING,
         operations: [
           {
             name: "query",
@@ -82,7 +94,7 @@ function emptyConnectorModules() {
   }
 }
 
-function mapleComponentModules(calls: Array<{ connection: string; caller: unknown; args: unknown }>) {
+function mapleComponentModules(calls: Array<MetricCall>) {
   let nextDeviceSeq = 1
   return {
     "./component/_generated/api.ts": async () => ({}),
@@ -108,7 +120,7 @@ function mapleComponentModules(calls: Array<{ connection: string; caller: unknow
         args: {},
         handler: async () => mapleProviderSchema,
       }),
-      forOrganization: queryGeneric({
+      forOrganization: mapleQuery({
         args: { organization: v.string() },
         handler: async (ctx, { organization: org }) => {
           const rows = await ctx.db
@@ -118,14 +130,14 @@ function mapleComponentModules(calls: Array<{ connection: string; caller: unknow
           return rows.map((row) => ({
             connection: row._id,
             account: { id: row.accountId, name: row.accountName },
-            expiresAt: null,
+            expiresAt: NOTHING,
             resources: [{ provider: "observability", resourceType: "metric" }],
           }))
         },
       }),
       activateAdditionalAccounts: mutationGeneric({
         args: { organization: v.string() },
-        handler: async () => null,
+        handler: async () => {},
       }),
       disconnect: actionGeneric({
         args: { connection: v.string(), organization: v.string(), forgetUnreadable: v.optional(v.boolean()) },
@@ -134,15 +146,14 @@ function mapleComponentModules(calls: Array<{ connection: string; caller: unknow
           return { status: "disconnected" as const }
         },
       }),
-      _remove: mutationGeneric({
+      _remove: mapleMutation({
         args: { connection: v.string() },
         handler: async (ctx, { connection }) => {
-          const id = ctx.db.normalizeId("connections", connection)
-          if (id !== null) await ctx.db.delete(id)
-          return null
+          const maybeId = Option.fromNullOr(ctx.db.normalizeId("connections", connection))
+          if (Option.isSome(maybeId)) await ctx.db.delete(maybeId.value)
         },
       }),
-      _insert: mutationGeneric({
+      _insert: mapleMutation({
         args: { organization: v.string(), accountId: v.string(), accountName: v.string() },
         handler: async (ctx, args) => await ctx.db.insert("connections", args),
       }),
@@ -171,31 +182,31 @@ function mapleComponentModules(calls: Array<{ connection: string; caller: unknow
       poll: actionGeneric({
         args: { owner: v.string(), requestId: v.string(), organization: v.string(), uses: v.any() },
         handler: async (ctx, { requestId, organization: org }) => {
-          const pending = await ctx.runQuery(makeFunctionReference<"query">("deviceSignIn:_getPending"), { requestId })
-          if (pending === null) return { status: "expired" as const }
+          const maybePending = Array.head<unknown>(await ctx.runQuery(makeFunctionReference<"query", { requestId: string }, unknown[]>("deviceSignIn:_getPending"), { requestId }))
+          if (Option.isNone(maybePending)) return { status: "expired" as const }
+          const accountName = String(at(maybePending.value, "accountName"))
           const connectionId = await ctx.runMutation(makeFunctionReference<"mutation">("connection:_insert"), {
             organization: org,
             accountId: `id-${requestId}`,
-            accountName: pending.accountName,
+            accountName,
           })
-          return { status: "connected" as const, account: pending.accountName, connectionId }
+          return { status: "connected" as const, account: accountName, connectionId }
         },
       }),
       present: queryGeneric({
         args: { owner: v.string(), organization: v.string(), requestId: v.string() },
-        handler: async () => null,
+        handler: async () => {},
       }),
-      _insertPending: mutationGeneric({
+      _insertPending: mapleMutation({
         args: { owner: v.string(), organization: v.string(), requestId: v.string(), accountName: v.string() },
         handler: async (ctx, args) => {
           await ctx.db.insert("pendingDevices", { ...args, complete: true })
-          return null
         },
       }),
-      _getPending: queryGeneric({
+      _getPending: mapleQuery({
         args: { requestId: v.string() },
         handler: async (ctx, { requestId }) =>
-          await ctx.db.query("pendingDevices").withIndex("by_request", (q) => q.eq("requestId", requestId)).unique(),
+          await ctx.db.query("pendingDevices").withIndex("by_request", (q) => q.eq("requestId", requestId)).collect(),
       }),
     }),
     "./component/metrics.ts": async () => ({
@@ -210,13 +221,11 @@ function mapleComponentModules(calls: Array<{ connection: string; caller: unknow
   }
 }
 
-function makeFixture(options?: {
-  readonly pendingAdditions?: ReadonlyArray<{ readonly package: string; readonly version: string; readonly commit: string; readonly repository: string; readonly deployed: boolean }>
-  readonly addOutcome?: Record<string, unknown>
-}) {
-  const metricCalls: Array<{ connection: string; caller: unknown; args: unknown }> = []
-  const dependencyAddCalls: Array<string> = []
-  const pendingAdditions = options?.pendingAdditions ?? []
+interface Addition { readonly package: string; readonly version: string; readonly commit: string; readonly repository: string; readonly deployed: boolean }
+
+function makeFixture({ pendingAdditions }: { readonly pendingAdditions: ReadonlyArray<Addition> } = { pendingAdditions: [] }) {
+  const metricCalls = Array.empty<MetricCall>()
+  const dependencyAddCalls = Array.empty<string>()
 
   const t = convexTest(schema, {
     "./app/_generated/api.ts": async () => ({}),
@@ -232,15 +241,13 @@ function makeFixture(options?: {
         args: { package: v.string() },
         handler: async (_ctx, { package: pkg }) => {
           dependencyAddCalls.push(pkg)
-          return (
-            options?.addOutcome ?? {
-              status: "committed" as const,
-              package: pkg,
-              version: "0.1.0",
-              commit: "abc1234",
-              repository: "jive-sh/organization",
-            }
-          )
+          return {
+            status: "committed" as const,
+            package: pkg,
+            version: "0.1.0",
+            commit: "abc1234",
+            repository: "jive-sh/organization",
+          }
         },
       }),
     }),
@@ -274,7 +281,7 @@ async function makeOidcSigner() {
   return { jwks: { keys: [publicJwk] }, sign }
 }
 
-const originalOwnerId = process.env[GITHUB_OWNER_ID_VARIABLE]
+const maybeOriginalOwnerId = Option.fromUndefinedOr(process.env[GITHUB_OWNER_ID_VARIABLE])
 const originalFetch = globalThis.fetch
 
 beforeEach(() => {
@@ -282,8 +289,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  if (originalOwnerId === undefined) delete process.env[GITHUB_OWNER_ID_VARIABLE]
-  else process.env[GITHUB_OWNER_ID_VARIABLE] = originalOwnerId
+  if (Option.isSome(maybeOriginalOwnerId)) process.env[GITHUB_OWNER_ID_VARIABLE] = maybeOriginalOwnerId.value
+  else delete process.env[GITHUB_OWNER_ID_VARIABLE]
   globalThis.fetch = originalFetch
 })
 
@@ -416,7 +423,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
   expect(startedDefault).toMatchObject({ status: "waiting", connector: "maple", id: "default", ref: "maple.default" })
   const connectedDefault = await owner.action(makeFunctionReference<"action">("connectors:pollConnect"), {
     connector: "maple",
-    requestId: (startedDefault as { requestId: string }).requestId,
+    requestId: at(startedDefault, "requestId"),
   })
   expect(connectedDefault).toMatchObject({ status: "connected", connector: "maple", id: "default", ref: "maple.default" })
 
@@ -430,14 +437,14 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
   expect(startedStaging).toMatchObject({ status: "waiting", connector: "maple", id: "staging", ref: "maple.staging" })
   const connectedStaging = await owner.action(makeFunctionReference<"action">("connectors:pollConnect"), {
     connector: "maple",
-    requestId: (startedStaging as { requestId: string }).requestId,
+    requestId: at(startedStaging, "requestId"),
   })
   expect(connectedStaging).toMatchObject({ status: "connected", connector: "maple", id: "staging", ref: "maple.staging" })
 
   // Discover reports first-connected default (`maple.default`), switches to configured default (`maple.staging`).
   const discovered1 = await member.query(makeFunctionReference<"query">("connectors:discover"), {})
-  expect(discovered1.status).toBe("discovered")
-  expect((discovered1 as any).defaults.observability).toMatchObject({ ref: "maple.default", source: "first-connected" })
+  expect(at(discovered1, "status")).toBe("discovered")
+  expect(at(discovered1, "defaults", "observability")).toMatchObject({ ref: "maple.default", source: "first-connected" })
 
   expect(await owner.mutation(makeFunctionReference<"mutation">("connectors:setProviderDefault"), {
     provider: "observability",
@@ -445,7 +452,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
   })).toMatchObject({ status: "updated", provider: "observability", ref: "maple.staging" })
 
   const discovered2 = await member.query(makeFunctionReference<"query">("connectors:discover"), {})
-  expect((discovered2 as any).defaults.observability).toMatchObject({ ref: "maple.staging", source: "configured" })
+  expect(at(discovered2, "defaults", "observability")).toMatchObject({ ref: "maple.staging", source: "configured" })
 
   // Bind workflow `alerts` to `maple.default` to test precedence: explicit > binding > default.
   expect(await owner.mutation(makeFunctionReference<"mutation">("connectors:setBinding"), {
@@ -463,7 +470,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
     args: { expr: "default_q" },
   })
   expect(onDefault).toMatchObject({ status: "answered", connection: { ref: "maple.staging", source: "default" } })
-  expect(metricCalls.at(-1)?.caller).toEqual({ holder: "account:member-1", organization })
+  expect(lastCallerOf(metricCalls)).toEqual(Option.some({ holder: "account:member-1", organization }))
 
   // Precedence 2: workflow binding (`maple.default`).
   const onBinding = await member.action(makeFunctionReference<"action">("connectors:on"), {
@@ -505,7 +512,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
     ref: "maple.staging",
   })
   const discoveredAfter = await owner.query(makeFunctionReference<"query">("connectors:discover"), {})
-  expect((discoveredAfter as any).defaults.observability).toMatchObject({ ref: "maple.default", source: "first-connected" })
+  expect(at(discoveredAfter, "defaults", "observability")).toMatchObject({ ref: "maple.default", source: "first-connected" })
 
   // Remove binding and clear provider default succeed cleanly.
   expect(await owner.mutation(makeFunctionReference<"mutation">("connectors:removeBinding"), {
@@ -526,7 +533,7 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
   const started = await owner.action(makeFunctionReference<"action">("connectors:connect"), { connector: "maple" })
   await owner.action(makeFunctionReference<"action">("connectors:pollConnect"), {
     connector: "maple",
-    requestId: (started as { requestId: string }).requestId,
+    requestId: at(started, "requestId"),
   })
   await owner.mutation(makeFunctionReference<"mutation">("connectors:setBinding"), {
     scopeKind: "repository",
@@ -542,13 +549,13 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
   })
 
   const signer = await makeOidcSigner()
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
     const target = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
     if (target === `${GITHUB_OIDC_ISSUER}/.well-known/jwks`) {
       return Response.json(signer.jwks)
     }
     throw new Error(`Unexpected fetch during test: ${target}`)
-  }) as typeof fetch
+  }, { preconnect: originalFetch.preconnect })
 
   const nowSec = Math.floor(Date.now() / 1000)
   const baseClaims = {
@@ -600,10 +607,11 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
     body: "{}",
   })
   expect(narrowDiscoverResp.status).toBe(200)
-  const narrowDiscover = await narrowDiscoverResp.json() as any
+  const narrowDiscover: unknown = await narrowDiscoverResp.json()
   expect(narrowDiscover).toMatchObject({ status: "discovered", organization, canManage: false })
   // Only repo 1001's binding is visible to repo 1001's CI job (repo 2002 is filtered out).
-  expect(narrowDiscover.bindings.map((b: any) => b.scopeId)).toEqual(["1001"])
+  const Bindings = Schema.Array(Schema.Struct({ scopeId: Schema.String }))
+  expect(Schema.decodeUnknownSync(Bindings)(at(narrowDiscover, "bindings"))).toEqual([{ scopeId: "1001" }])
 
   const narrowOnResp = await t.fetch(CI_ON_PATH, {
     method: "POST",
@@ -615,7 +623,7 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
     status: "answered",
     connection: { ref: "maple.default", source: "binding" },
   })
-  expect(metricCalls.at(-1)?.caller).toEqual({ holder: "ci-job:1001", organization })
+  expect(lastCallerOf(metricCalls)).toEqual(Option.some({ holder: "ci-job:1001", organization }))
 
   // Deploy-only routes still refuse narrow CI jobs without an environment.
   const narrowCallerResp = await t.fetch(CI_CALLER_PATH, {
@@ -646,7 +654,7 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
     body: JSON.stringify({ provider: "observability", resource: "metric", action: "query", args: { expr: "deploy_main" } }),
   })
   expect(deployOnResp.status).toBe(200)
-  expect(metricCalls.at(-1)?.caller).toEqual({ holder: "repository:1001", organization })
+  expect(lastCallerOf(metricCalls)).toEqual(Option.some({ holder: "repository:1001", organization }))
 
   const deployCallerResp = await t.fetch(CI_CALLER_PATH, {
     method: "POST",

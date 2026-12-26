@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test"
-import { componentsGeneric } from "convex/server"
+import { componentsGeneric, type PaginationOptions } from "convex/server"
 import { defineTestApp, type ComponentRegistration } from "convex-test"
-import { Option, Schema } from "effect"
+import { Array, Option, Predicate, Record, Schema } from "effect"
 import { lineIdOf } from "@jive-sh/workflow-platform"
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
 import * as events from "@jive-sh/workflow-platform/component/events.ts"
@@ -23,19 +23,25 @@ import * as workers from "../src/convex/workers"
 import * as installation from "../src/convex/workflows"
 import * as workflowView from "../src/convex/workflowView"
 import { runManagedTurn } from "../src/recovery/skillRefinement"
+import { at, NOTHING, recordOf } from "./answers"
 
 const workflow = skillRefinement.name
 const version = manifest.dependencies["jive-agentic-workflow-skill-refinement"]
 const issuer = "https://fixture.convex.site"
-const originalIssuer = process.env["CONVEX_SITE_URL"]
+const maybeOriginalIssuer = Option.fromUndefinedOr(process.env["CONVEX_SITE_URL"])
 beforeEach(() => { process.env["CONVEX_SITE_URL"] = issuer })
 afterEach(() => {
-  if (originalIssuer === undefined) delete process.env["CONVEX_SITE_URL"]
-  else process.env["CONVEX_SITE_URL"] = originalIssuer
+  if (Option.isSome(maybeOriginalIssuer)) process.env["CONVEX_SITE_URL"] = maybeOriginalIssuer.value
+  else delete process.env["CONVEX_SITE_URL"]
   setSystemTime()
 })
 
-const offers = Object.values(skillRefinement.graph.modelGroups!).flatMap(group =>
+const isPagination = (options: unknown): options is PaginationOptions => Predicate.hasProperty(options, "cursor")
+/** The first page of a list. Convex reads a cursor that is null as the start. */
+const firstPage = (numItems: number) => Option.getOrThrow(Option.liftPredicate(isPagination)({ cursor: NOTHING, numItems }))
+
+const modelGroups = Option.getOrThrow(Option.fromUndefinedOr(skillRefinement.graph.modelGroups))
+const offers = Object.values(modelGroups).flatMap(group =>
   group.choices.map(({ model, resource }) => ({
     workflow, model, resource, connector: "Fixture " + resource, available: true,
     windows: [{ window: "Weekly", remainingPercent: 63 }],
@@ -77,24 +83,26 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
   const device = t.withIdentity(identity)
   const member = (subject = "member") =>
     t.withIdentity({ issuer: "https://api.jive.sh", subject, organization, role: "member" })
-  const take = (step: string, reported?: string, modelOffers?: typeof offers) => device.mutation(api.workers.take, {
-    steps: [{ workflow, step }], leaseMs: 60_000, ...(reported ? { packageVersions: { [workflow]: reported } } : {}),
-    ...(modelOffers && { modelGroups: true, modelOffers }),
-  })
+  const claim = (step: string) => ({ steps: [{ workflow, step }], leaseMs: 60_000 })
   const create = (event: string) => t.mutation(internal.workflows.createTask, {
     workflow, event, fields: { item: event, machine: "machine", earlierTries: true },
     files: [{ name: "item.md", ref: "feedback" }, { name: "earlier-tries.md", ref: "prior" }],
   })
   const queued = async (step: string) => (await t.query(component.places.tasksAt, {
-    workflow, place: { inFrontOf: step }, paginationOpts: { cursor: null, numItems: 10 },
+    workflow, place: { inFrontOf: step }, paginationOpts: firstPage(10),
   })).page
   const tick = async () => {
     const { generation } = await t.query(component.tasks.migrationOwner, { workflow })
     await t.mutation(internal.workflows.timerTurnDue, { workflow, event: "timer.5.minute", generation })
   }
   return {
-    t, component, take, create, queued, tick,
-    takeOnOtherDevice: (modelOffers: typeof offers) =>
+    t, component, create, queued, tick,
+    /** Takes work as a worker that doesn't say its package's version, one that does, and one that offers its models too. */
+    take: (step: string): Promise<unknown> => device.mutation(api.workers.take, claim(step)),
+    takeAs: (step: string, reported: string): Promise<unknown> => device.mutation(api.workers.take, { ...claim(step), packageVersions: { [workflow]: reported } }),
+    takeOffering: (step: string, reported: string, modelOffers: typeof offers): Promise<unknown> =>
+      device.mutation(api.workers.take, { ...claim(step), packageVersions: { [workflow]: reported }, modelGroups: true, modelOffers }),
+    takeOnOtherDevice: (modelOffers: typeof offers): Promise<unknown> =>
       t.withIdentity({ ...identity, device: "second", deviceName: "second" }).mutation(api.workers.take, {
         worker: "machine", steps: [{ workflow, step: "calibrate" }], leaseMs: 60_000,
         packageVersions: { [workflow]: version }, modelGroups: true, modelOffers,
@@ -106,9 +114,9 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
       runs: await ctx.db.query("workerRuns").collect(),
       claims: await ctx.db.query("modelRunClaims").collect(),
     })),
-    activity: (subject?: string) => member(subject).query(api.workflowView.activityRuntime, { workflow, asOf: Date.now() }),
-    steps: (step: string) => member().query(api.workflowView.stepRuns, {
-      workflow, step, paginationOpts: { cursor: null, numItems: 20 },
+    activity: (subject = "member"): Promise<unknown> => member(subject).query(api.workflowView.activityRuntime, { workflow, asOf: Date.now() }),
+    steps: (step: string): Promise<unknown> => member().query(api.workflowView.stepRuns, {
+      workflow, step, paginationOpts: firstPage(20),
     }),
     resource: (run: string, step: string, resource: string) =>
       t.query(internal.workflows.resourceOfRun, { workflow, run, step, resource }),
@@ -125,9 +133,11 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
       modelGroups: true, modelOffers: offers,
     }),
     change: () => t.mutation(internal.workflows.registerOne, { workflow, hooks }),
-    read: (task: string) => t.query(component.tasks.get, { task }),
+    read: (task: string): Promise<unknown> => t.query(component.tasks.get, { task }),
     counts: () => t.query(component.workflows.counts, { workflow }),
-    registered: () => t.query(component.workflows.get, { workflow }),
+    registered: (): Promise<unknown> => t.query(component.workflows.get, { workflow }),
+    /** What the platform lists for an upgrade of these lines, or null. */
+    pending: (lines: ReadonlyArray<string>): Promise<unknown> => t.query(component.places.pendingForUpgrade, { workflow, lines: [...lines] }),
   }
 }
 
@@ -142,24 +152,24 @@ test("the deployed queues, files, budgets and five-minute turn survive registrat
   const before = await snapshot()
   expect(before[2]).toHaveLength(2)
   expect(before[3]).toHaveLength(1)
-  expect((await f.registered())?.package?.version).toBe("0.8.0")
-  expect(await f.take("calibrate", version, offers)).toBeNull()
+  expect(await f.registered()).toMatchObject({ package: { version: "0.8.0" } })
+  expect(await f.takeOffering("calibrate", version, offers)).toBeNull()
   await f.change()
   const current = await f.registered()
-  expect(current?.package?.version).toBe(version)
-  expect(current?.graph.events).toContainEqual(expect.objectContaining({ kind: "timer", everyMs: 300_000 }))
-  expect(current?.budgets).toEqual({ agents: 1, cpu: 1 })
+  expect(at(current, "package", "version")).toBe(version)
+  expect(at(current, "graph", "events")).toContainEqual(expect.objectContaining({ kind: "timer", everyMs: 300_000 }))
+  expect(at(current, "budgets")).toEqual({ agents: 1, cpu: 1 })
   await f.tick()
   for (const step of ["calibrate", "requeueDue"]) {
     expect(await f.take(step)).toBeNull()
-    expect(await f.take(step, "0.8.0")).toBeNull()
-    expect(await f.take(step, "0.9.0", offers)).toBeNull()
+    expect(await f.takeAs(step, "0.8.0")).toBeNull()
+    expect(await f.takeOffering(step, "0.9.0", offers)).toBeNull()
   }
   expect(await snapshot()).toEqual(before)
-  const taken = await f.take("calibrate", version, offers)
-  expect(taken.task.id).toBe(feedback)
-  expect(Schema.decodeUnknownSync(skillRefinement.task.fields)(taken.task.fields)).toMatchObject({ item: "task", earlierTries: true })
-  expect((await f.take("requeueDue", version)).task.id).toBe(before[3][0]!.task)
+  const taken = await f.takeOffering("calibrate", version, offers)
+  expect(at(taken, "task", "id")).toBe(feedback)
+  expect(Schema.decodeUnknownSync(skillRefinement.task.fields)(at(taken, "task", "fields"))).toMatchObject({ item: "task", earlierTries: true })
+  expect(at(await f.takeAs("requeueDue", version), "task", "id")).toBe(at(before, 3, 0, "task"))
 })
 
 test("0.7 work blocks registration until it finishes and keeps its A/B visit off both current inputs", async () => {
@@ -169,34 +179,34 @@ test("0.7 work blocks registration until it finishes and keeps its A/B visit off
     const before = await f.read(task)
     await expect(f.change()).rejects.toThrow("SkillRefinementInProgress")
     expect(await f.read(task)).toEqual(before)
-    expect((await f.registered())?.package?.version).toBe("0.7.0")
+    expect(await f.registered()).toMatchObject({ package: { version: "0.7.0" } })
   }
   for (const { step, endState } of [
     { step: "calibrate", endState: "usable" }, { step: "classify", endState: "classified" },
     { step: "draft", endState: "drafted" }, { step: "choose", endState: "chosen" }, { step: "ab", endState: "written" },
   ]) {
     // Calibration was already running before the upgrade. Only later work can be drained.
-    const { run } = step === "calibrate"
-      ? (await f.t.mutation(f.component.worker.take, { steps: [{ workflow, step }], worker: "machine", leaseMs: 60_000 }))!
-      : await f.take(step, "0.7.0")
+    const run = step === "calibrate"
+      ? Option.getOrThrow(Option.fromNullOr(await f.t.mutation(f.component.worker.take, { steps: [{ workflow, step }], worker: "machine", leaseMs: 60_000 }))).run
+      : String(at(await f.takeAs(step, "0.7.0"), "run"))
     await unchanged()
     await f.t.mutation(f.component.worker.complete, { workflow, run, endState })
     await unchanged()
   }
-  const { run } = await f.take("judge", "0.7.0")
+  const run = String(at(await f.takeAs("judge", "0.7.0"), "run"))
   await f.t.mutation(f.component.worker.complete, { workflow, run, endState: "noWinner" })
   const oldInput = lineIdOf({ from: { step: "choose", endState: "chosen" }, to: { step: "ab" } })
-  expect((await f.activity()).edges[oldInput].windows[24]).toMatchObject({ finishedThrough: 1 })
+  expect(at(await f.activity(), "edges", oldInput, "windows", 24)).toMatchObject({ finishedThrough: 1 })
   await f.change()
   const current = await f.activity()
-  expect(current.edges[oldInput]).toBeUndefined()
+  expect(current).not.toHaveProperty(["edges", oldInput])
   for (const hours of [24, 168] as const) {
-    expect(current.workflow.windows[hours].completed).toBe(1)
-    expect(current.ends?.noWinner.windows[hours].completed).toBe(1)
-    expect(current.steps.ab.windows[hours]).toMatchObject({ finishedThrough: 1 })
+    expect(at(current, "workflow", "windows", hours, "completed")).toBe(1)
+    expect(at(current, "ends", "noWinner", "windows", hours, "completed")).toBe(1)
+    expect(at(current, "steps", "ab", "windows", hours)).toMatchObject({ finishedThrough: 1 })
     for (const from of [{ step: "draft", endState: "covered" }, { step: "retire", endState: "retired" }]) {
       const input = lineIdOf({ from, to: { step: "ab" } })
-      expect(current.edges[input].windows[hours]).toMatchObject({ finishedThrough: 0 })
+      expect(at(current, "edges", input, "windows", hours)).toMatchObject({ finishedThrough: 0 })
     }
   }
 })
@@ -216,45 +226,48 @@ test("an interrupted step with no lease still blocks the upgrade", async () => {
   expect(await f.read(task)).toEqual(before)
   await f.t.mutation(f.component.workflows.setPaused, { workflow, paused: false })
   const waiting = await f.create("task")
-  expect(await f.take("calibrate", version, offers)).toBeNull()
-  const resumed = await f.take("calibrate", "0.8.0")
-  expect(resumed.task.id).toBe(task)
-  expect(resumed.modelChoice).toBeUndefined()
-  await f.t.mutation(f.component.worker.complete, { workflow, run: resumed.run, endState: "notUsable" })
-  expect(await f.take("calibrate", "0.8.0")).toBeNull()
+  expect(await f.takeOffering("calibrate", version, offers)).toBeNull()
+  const resumed = await f.takeAs("calibrate", "0.8.0")
+  expect(at(resumed, "task", "id")).toBe(task)
+  expect(resumed).not.toHaveProperty("modelChoice")
+  await f.t.mutation(f.component.worker.complete, { workflow, run: String(at(resumed, "run")), endState: "notUsable" })
+  expect(await f.takeAs("calibrate", "0.8.0")).toBeNull()
   await f.change()
-  expect((await f.take("calibrate", version, offers)).task.id).toBe(waiting)
+  expect(at(await f.takeOffering("calibrate", version, offers), "task", "id")).toBe(waiting)
 })
 
 test("a rollback waits for grouped work to end and rejects mismatched workers after switching", async () => {
   const f = await fixture("rollback")
   await f.create("task")
   const waiting = await f.create("request")
-  const { run } = (await f.t.mutation(f.component.worker.take, {
+  const drafting = Option.getOrThrow(Record.get(modelGroups, "drafting"))
+  const { run } = Option.getOrThrow(Option.fromNullOr(await f.t.mutation(f.component.worker.take, {
     worker: "machine", leaseMs: 60_000, steps: [{ workflow, step: "calibrate", modelChoice: {
-      ...skillRefinement.graph.modelGroups!.drafting.choices[0]!, connector: "Fixture",
+      ...Option.getOrThrow(Array.head(drafting.choices)), connector: "Fixture",
     } }],
-  }))!
+  })))
   await expect(f.change()).rejects.toThrow("SkillRefinementInProgress")
   await f.t.mutation(f.component.worker.complete, { workflow, run, endState: "notUsable" })
   await f.change()
-  expect((await f.registered())?.package?.version).toBe("0.8.0")
+  expect(await f.registered()).toMatchObject({ package: { version: "0.8.0" } })
   expect((await f.counts()).ends).toContainEqual({ end: "judgeNotCalibrated", tasks: 1 })
-  expect(await f.take("calibrate", version, offers)).toBeNull()
+  expect(await f.takeOffering("calibrate", version, offers)).toBeNull()
   expect(await f.take("calibrate")).toBeNull()
-  expect((await f.take("calibrate", "0.8.0")).task.id).toBe(waiting)
+  expect(at(await f.takeAs("calibrate", "0.8.0"), "task", "id")).toBe(waiting)
 })
 
 test("the recovery worker reports the pinned 0.7 package and never offers to start a pass or a timer", async () => {
-  const calls: string[] = []
+  const Call = Schema.Struct({ path: Schema.String, args: Schema.Unknown })
+  const calls = Array.empty<string>()
   const unexpected = () => { throw new Error("An idle recovery turn must not read files or run inference") }
   const result = await runManagedTurn({
     deployment: new URL("https://fixture.convex.cloud"), worker: "machine", token: async () => "fixture",
     cacheRoot: ".files/unused", filesForRun: unexpected, skillSync: unexpected,
     jev: { model: "fixture", apiKey: unexpected }, writer: { runsOn: "fixture", write: unexpected },
-    request: (async (url: string | URL | Request, init?: RequestInit) => {
-      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture")
-      const call = JSON.parse(String(init?.body))
+    request: Object.assign(async (url: string | URL | Request, init: RequestInit = {}) => {
+      const request = new Request(url, init)
+      expect(Option.fromNullOr(request.headers.get("authorization"))).toEqual(Option.some("Bearer fixture"))
+      const call = Schema.decodeUnknownSync(Call)(await request.json())
       calls.push(call.path)
       if (call.path === "workers:take") {
         expect(call.args).toEqual([{
@@ -262,8 +275,8 @@ test("the recovery worker reports the pinned 0.7 package and never offers to sta
           steps: ["classify", "draft", "choose", "ab", "judge", "install"].map(step => ({ workflow, step })),
         }])
       }
-      return Response.json({ status: "success", value: call.path === "workers:budgets" ? [] : null })
-    }) as typeof fetch,
+      return Response.json({ status: "success", value: call.path === "workers:budgets" ? [] : NOTHING })
+    }, { preconnect: fetch.preconnect }),
   })
   expect(calls).toEqual(["workers:budgets", "workers:take"])
   expect(result.worked).toBe(false)
@@ -277,49 +290,51 @@ test("only an authorized, version-matched worker can offer local models and none
   await expect(f.unauthorized()).rejects.toThrow()
   await expect(f.workerActivity()).rejects.toThrow("WorkflowAccessRefused")
   expect(await f.unmanaged()).toBeNull()
-  expect((await f.activity()).modelGroups?.drafting.active).toBeNull()
-  expect(await f.take("calibrate", "0.8.0", offers)).toBeNull()
-  expect(await f.take("calibrate", version)).toBeNull()
-  expect(await f.take("calibrate", version, offers.filter(one => one.resource !== "jev"))).toBeNull()
-  expect(await f.take("calibrate", version, offers.map(one => ({ ...one, model: "unknown" })))).toBeNull()
+  expect(at(await f.activity(), "modelGroups", "drafting", "active")).toBeNull()
+  expect(await f.takeOffering("calibrate", "0.8.0", offers)).toBeNull()
+  expect(await f.takeAs("calibrate", version)).toBeNull()
+  expect(await f.takeOffering("calibrate", version, offers.filter(one => one.resource !== "jev"))).toBeNull()
+  expect(await f.takeOffering("calibrate", version, offers.map(one => ({ ...one, model: "unknown" })))).toBeNull()
   expect(await f.read(id)).toEqual(before)
   const available = offers.map(one => ({ ...one, available: one.resource !== "writer1" })).reverse()
-  const taken = await f.take("calibrate", version, available)
-  const writer = offers.find(one => one.resource === "writer2")!
-  expect(taken.task.id).toBe(id)
-  expect(taken.modelChoice).toEqual({ resource: "writer2", model: writer.model, connector: writer.connector })
-  expect(Object.keys(taken.resources).sort()).toEqual(["jev", "writer2"])
+  const taken = await f.takeOffering("calibrate", version, available)
+  const run = String(at(taken, "run"))
+  const writer = Option.getOrThrow(Array.findFirst(offers, one => one.resource === "writer2"))
+  expect(at(taken, "task", "id")).toBe(id)
+  expect(at(taken, "modelChoice")).toEqual({ resource: "writer2", model: writer.model, connector: writer.connector })
+  expect(Object.keys(recordOf(at(taken, "resources"))).sort()).toEqual(["jev", "writer2"])
   for (const resource of ["writer1", "writer2", "jev"]) {
-    expect(await f.resource(taken.run, "calibrate", resource)).toMatchObject({ status: "refused" })
+    expect(await f.resource(run, "calibrate", resource)).toMatchObject({ status: "refused" })
   }
   const records = await f.steps("calibrate")
-  expect(records.page[0]?.modelChoice).toEqual({ model: writer.model, connector: writer.connector })
-  await f.t.mutation(f.component.worker.complete, { workflow, run: taken.run, endState: "usable" })
-  expect(await f.take("classify", version, offers.filter(one => one.resource !== "jev"))).toBeNull()
-  const classifier = await f.take("classify", version, offers)
-  expect(classifier.modelChoice).toMatchObject({ resource: "jev", model: "jev-latest" })
-  expect(Object.keys(classifier.resources)).toEqual(["jev"])
-  expect(await f.resource(classifier.run, "classify", "jev")).toMatchObject({ status: "refused" })
+  expect(at(records, "page", 0, "modelChoice")).toEqual({ model: writer.model, connector: writer.connector })
+  await f.t.mutation(f.component.worker.complete, { workflow, run, endState: "usable" })
+  expect(await f.takeOffering("classify", version, offers.filter(one => one.resource !== "jev"))).toBeNull()
+  const classifier = await f.takeOffering("classify", version, offers)
+  expect(at(classifier, "modelChoice")).toMatchObject({ resource: "jev", model: "jev-latest" })
+  expect(Object.keys(recordOf(at(classifier, "resources")))).toEqual(["jev"])
+  expect(await f.resource(String(at(classifier, "run")), "classify", "jev")).toMatchObject({ status: "refused" })
 })
 
 test("a second device cannot claim using another device's offer or bind the run to the supplied worker name", async () => {
   const f = await fixture()
   await f.change()
-  expect(await f.take("calibrate", version, offers)).toBeNull()
+  expect(await f.takeOffering("calibrate", version, offers)).toBeNull()
   const id = await f.create("task")
   expect(await f.takeOnOtherDevice([])).toBeNull()
   const own = offers.map(offer => ({ ...offer, connector: "Second " + offer.resource }))
   const taken = await f.takeOnOtherDevice(own)
-  expect(taken.task.id).toBe(id)
-  expect(taken.modelChoice.connector).toBe("Second writer1")
+  const run = String(at(taken, "run"))
+  expect(at(taken, "task", "id")).toBe(id)
+  expect(at(taken, "modelChoice", "connector")).toBe("Second writer1")
   const state = await f.workerState()
   expect(state.bindings).toEqual([])
   expect(state.reports).toMatchObject([{ account: "member", device: "second", version }])
-  expect(state.runs).toMatchObject([{ run: taken.run, device: "second" }])
+  expect(state.runs).toMatchObject([{ run, device: "second" }])
   expect(state.claims).toMatchObject([{
-    run: taken.run, connection: JSON.stringify(["worker", "member", "second"]), instance: "writer1",
+    run, connection: JSON.stringify(["worker", "member", "second"]), instance: "writer1",
   }])
-  await expect(f.heartbeat(taken.run)).rejects.toThrow("RunNotYours")
+  await expect(f.heartbeat(run)).rejects.toThrow("RunNotYours")
   expect(await f.workerState()).toEqual(state)
 })
 
@@ -328,49 +343,49 @@ test("a member sees the latest reading only for their account, and a saved readi
   await f.change()
   const now = Date.now()
   setSystemTime(now)
-  expect(await f.take("calibrate", version, offers)).toBeNull()
+  expect(await f.takeOffering("calibrate", version, offers)).toBeNull()
   const own = await f.activity()
-  expect(own.modelGroups?.drafting.active).toBe(0)
-  expect(own.modelGroups?.drafting.choices[0]).toMatchObject({
+  expect(at(own, "modelGroups", "drafting", "active")).toBe(0)
+  expect(at(own, "modelGroups", "drafting", "choices", 0)).toMatchObject({
     connector: "Fixture writer1", windows: [{ window: "Weekly", remainingPercent: 63 }],
   })
   const unrelated = await f.activity("other")
-  expect(unrelated.modelGroups?.drafting.active).toBeNull()
-  expect(unrelated.modelGroups?.drafting.choices[0].connector).toBeUndefined()
-  expect(unrelated.modelGroups?.drafting.choices[0].windows).toBeNull()
+  expect(at(unrelated, "modelGroups", "drafting", "active")).toBeNull()
+  expect(at(unrelated, "modelGroups", "drafting", "choices", 0)).not.toHaveProperty("connector")
+  expect(at(unrelated, "modelGroups", "drafting", "choices", 0, "windows")).toBeNull()
   const id = await f.create("task")
-  expect(await f.take("calibrate", version)).toBeNull()
+  expect(await f.takeAs("calibrate", version)).toBeNull()
   setSystemTime(now + 600_000)
   const expired = await f.activity()
-  expect(expired.modelGroups?.drafting.active).toBeNull()
-  expect(expired.modelGroups?.drafting.choices[0].connector).toBeUndefined()
-  expect((await f.queued("calibrate"))[0]?.task).toBe(id)
+  expect(at(expired, "modelGroups", "drafting", "active")).toBeNull()
+  expect(at(expired, "modelGroups", "drafting", "choices", 0)).not.toHaveProperty("connector")
+  expect(at(await f.queued("calibrate"), 0, "task")).toBe(id)
 })
 
 test("a 0.8 worker can finish a queued step after an upgrade is held without receiving new model grants", async () => {
   const f = await fixture()
   const id = await f.create("task")
-  const active = await f.t.mutation(f.component.worker.take, {
+  const active = Option.getOrThrow(Option.fromNullOr(await f.t.mutation(f.component.worker.take, {
     worker: "machine", steps: [{ workflow, step: "calibrate" }], leaseMs: 60_000,
-  })
+  })))
   await expect(f.change()).rejects.toThrow("SkillRefinementInProgress")
-  await f.t.mutation(f.component.worker.complete, { workflow, run: active!.run, endState: "usable" })
+  await f.t.mutation(f.component.worker.complete, { workflow, run: active.run, endState: "usable" })
   const waiting = await f.create("request")
   await f.tick()
   const queue = await f.queued("requeueDue")
   await expect(f.change()).rejects.toThrow("SkillRefinementInProgress")
-  expect(await f.take("calibrate", "0.8.0")).toBeNull()
-  expect(await f.take("classify", version, offers)).toBeNull()
-  expect(await f.take("requeueDue", "0.8.0")).toBeNull()
-  const legacy = await f.take("classify", "0.8.0")
-  expect(legacy.task.id).toBe(id)
-  expect(legacy.modelChoice).toBeUndefined()
-  expect(legacy.resources).toBeUndefined()
-  await f.t.mutation(f.component.worker.complete, { workflow, run: legacy.run, endState: "failed" })
+  expect(await f.takeAs("calibrate", "0.8.0")).toBeNull()
+  expect(await f.takeOffering("classify", version, offers)).toBeNull()
+  expect(await f.takeAs("requeueDue", "0.8.0")).toBeNull()
+  const legacy = await f.takeAs("classify", "0.8.0")
+  expect(at(legacy, "task", "id")).toBe(id)
+  expect(legacy).not.toHaveProperty("modelChoice")
+  expect(legacy).not.toHaveProperty("resources")
+  await f.t.mutation(f.component.worker.complete, { workflow, run: String(at(legacy, "run")), endState: "failed" })
   await f.change()
-  expect((await f.read(id))?.endedAs).toBe("failed")
+  expect(await f.read(id)).toMatchObject({ endedAs: "failed" })
   expect(await f.queued("requeueDue")).toEqual(queue)
-  expect((await f.take("calibrate", version, offers)).task.id).toBe(waiting)
+  expect(at(await f.takeOffering("calibrate", version, offers), "task", "id")).toBe(waiting)
 })
 
 const waitingRoutes = [
@@ -412,10 +427,10 @@ function pendingInput(step: string, endState: string, next: string, index: numbe
 
 test("registering 0.9.1 leaves all 87 compatible 0.8 queue entries in place, including delayed retries", async () => {
   const f = await fixture()
-  expect((await f.registered())?.version).toBe("eb7880a6")
+  expect(await f.registered()).toMatchObject({ version: "eb7880a6" })
   await f.t.mutation(f.component.workflows.setPaused, { workflow, paused: true })
   const owner = await f.t.query(f.component.tasks.migrationOwner, { workflow })
-  const lines: string[] = []
+  const lines = Array.empty<string>()
   let index = 0
   const now = Date.now()
   for (const [step, endState, next, count] of waitingRoutes) {
@@ -426,7 +441,7 @@ test("registering 0.9.1 leaves all 87 compatible 0.8 queue entries in place, inc
       })
     }
   }
-  const snapshot = () => f.t.query(f.component.places.pendingForUpgrade, { workflow, lines })
+  const snapshot = () => f.pending(lines)
   const before = await snapshot()
   expect(before).toHaveLength(87)
   await f.t.mutation(f.component.workflows.setPaused, { workflow, paused: false })
@@ -435,13 +450,13 @@ test("registering 0.9.1 leaves all 87 compatible 0.8 queue entries in place, inc
   const timer = await f.queued("requeueDue")
   expect(timer).toHaveLength(1)
   await f.change()
-  expect((await f.registered())?.package?.version).toBe(version)
+  expect(await f.registered()).toMatchObject({ package: { version: version } })
   expect(await snapshot()).toEqual(before)
-  expect((await f.queued("calibrate"))[0]?.task).toBe(entry)
+  expect(at(await f.queued("calibrate"), 0, "task")).toBe(entry)
   expect(await f.queued("requeueDue")).toEqual(timer)
-  expect(await f.take("draft", version, offers)).toBeNull()
+  expect(await f.takeOffering("draft", version, offers)).toBeNull()
   setSystemTime(now + 3_600_001)
-  expect((await f.take("draft", version, offers)).task.id).toBe(before![0]!.task)
+  expect(at(await f.takeOffering("draft", version, offers), "task", "id")).toBe(at(before, 0, "task"))
 }, 30_000)
 
 test("one incompatible checkpoint holds the whole 0.8 registration and preserves every queue", async () => {
@@ -457,11 +472,11 @@ test("one incompatible checkpoint holds the whole 0.8 registration and preserves
     counts: await f.counts(),
     workers: await f.workerState(),
     owner: await f.t.query(f.component.tasks.migrationOwner, { workflow }),
-    queues: await f.t.query(f.component.places.pendingForUpgrade, { workflow, lines: [good.at.line, bad.at.line] }),
+    queues: await f.pending([good.at.line, bad.at.line]),
   })
   const before = await snapshot()
   await expect(f.change()).rejects.toThrow("SkillRefinementInProgress")
-  expect((await f.registered())?.package?.version).toBe("0.8.0")
+  expect(await f.registered()).toMatchObject({ package: { version: "0.8.0" } })
   expect(await snapshot()).toEqual(before)
 })
 
@@ -471,7 +486,7 @@ test("Install stays on its original worker even when the ranked fields and file 
   const owner = await f.t.query(f.component.tasks.migrationOwner, { workflow })
   const input = pendingInput("judge", "winner", "install", 1)
   for (const definition of [deployed, skillRefinement]) {
-    expect(Schema.decodeUnknownSync(definition.task.fields)(input.fields).ranked?.winner).toBe(1)
+    expect(Schema.decodeUnknownSync(definition.task.fields)(input.fields)).toMatchObject({ ranked: { winner: 1 } })
   }
   const task = await f.t.mutation(f.component.tasks.importTask, { owner, ...input })
   const before = await f.read(task)

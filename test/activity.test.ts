@@ -2,7 +2,7 @@ import { expect, setSystemTime, test } from "bun:test"
 import { defineTestApp, type ComponentRegistration } from "convex-test"
 import type { ApiFromModules } from "convex/server"
 import { v } from "convex/values"
-import { Option } from "effect"
+import { Option, Schema } from "effect"
 import { activityOfGraph, lineIdOf, noSpend, nothingUsed } from "@jive-sh/workflow-platform"
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
 import { mutation } from "@jive-sh/workflow-platform/component/_generated/server.js"
@@ -16,6 +16,7 @@ import { organization } from "../src/convex/organization"
 import schema from "../src/convex/schema"
 import * as installation from "../src/convex/workflows"
 import * as workflowView from "../src/convex/workflowView"
+import { at, NOTHING } from "./answers"
 
 const workflow = skillRefinement.name
 const hour = 3_600_000
@@ -58,6 +59,12 @@ const history = mutation({
   },
 })
 
+const Counts = Schema.Struct({
+  lines: Schema.Array(Schema.Struct({ line: Schema.String, tasks: Schema.Number })),
+  steps: Schema.Array(Schema.Struct({ step: Schema.String, tasks: Schema.Number })),
+  ends: Schema.Array(Schema.Struct({ end: Schema.String, tasks: Schema.Number })),
+})
+
 type Platform = ComponentApi & ApiFromModules<{ fixture: { history: typeof history } }>
 const register: ComponentRegistration<Platform> = (t, name) => t.registerComponent(name, platformSchema, {
   "./platform/_generated/api.ts": async () => ({}),
@@ -92,50 +99,50 @@ test("members see numeric Skill refinement activity with 3,162 legacy step runs 
     await t.mutation(internal.workflows.registerOne, {
       workflow, hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
     })
-    const counts = await member.query(api.workflowView.counts, { workflow })
-    const runtime = await member.query(api.workflowView.activityRuntime, { workflow, asOf })
-    expect(runtime.workflow.queued).toHaveLength(4)
-    expect(runtime.edges[feedback].queued?.map(task => task.id)).toEqual(pending)
-    expect(runtime.workflow.running).toEqual([])
+    const counts = Schema.decodeUnknownSync(Counts)(await member.query(api.workflowView.counts, { workflow }))
+    const runtime: unknown = await member.query(api.workflowView.activityRuntime, { workflow, asOf })
+    expect(at(runtime, "workflow", "queued")).toHaveLength(4)
+    expect(at(runtime, "edges", feedback, "queued")).toEqual(pending.map(id => expect.objectContaining({ id })))
+    expect(at(runtime, "workflow", "running")).toEqual([])
     const graph = activityOfGraph(skillRefinement.graph)
     const stats = await Promise.all(graph.steps.map(({ id }) => member.query(api.workflowView.stepStats, {
       workflow, step: id, since: asOf - 168 * hour, until: asOf,
     })))
     expect(stats.reduce((sum, step) => sum + step.calls, 0)).toBe(3162)
-    for (const { line, tasks } of counts.lines) expect(runtime.edges[line].queued).toHaveLength(tasks)
+    for (const { line, tasks } of counts.lines) expect(at(runtime, "edges", line, "queued")).toHaveLength(tasks)
     for (const { step, tasks } of counts.steps) {
-      expect(runtime.steps[step].running).toHaveLength(tasks)
-      expect(runtime.steps[step].queued).toHaveLength(step === "calibrate" ? 4 : 0)
+      expect(at(runtime, "steps", step, "running")).toHaveLength(tasks)
+      expect(at(runtime, "steps", step, "queued")).toHaveLength(step === "calibrate" ? 4 : 0)
     }
-    for (const { end, tasks } of counts.ends) expect(runtime.ends?.[end].windows[168].completed).toBe(tasks)
+    for (const { end, tasks } of counts.ends) expect(at(runtime, "ends", end, "windows", 168, "completed")).toBe(tasks)
     for (const { hours, turns, admitted, items } of [
       { hours: 1, turns: 0, admitted: 0, items: 0 },
       { hours: 24, turns: 0, admitted: 0, items: 966 },
       { hours: 168, turns: 1230, admitted: 966, items: 966 },
     ] as const) {
-      expect(runtime.workflow.windows[hours]).toMatchObject({ count: turns + admitted + 4, completed: turns + items })
-      expect(runtime.edges[timer].windows[hours]).toMatchObject({ completed: turns, finishedThrough: turns })
-      expect(runtime.ends?.checked.windows[hours].completed).toBe(turns)
-      expect(runtime.ends?.failed.windows[hours].completed).toBe(items)
-      expect(runtime.edges[feedback].windows[hours]).toMatchObject({ count: admitted + 4, finishedThrough: items })
-      expect(runtime.edges[usable].windows[hours]).toMatchObject({ count: admitted, finishedThrough: items })
-      expect(runtime.steps.calibrate.windows[hours].time).toEqual(items
-        ? { total: items * 1000, average: 1000, p50: 500, p90: 1500, p99: 1500 } : null)
-      expect(runtime.edges[feedback].windows[hours].wait).toEqual(items
-        ? { total: items * 1000, average: 1000, p50: 500, p90: 1500, p99: 1500 } : null)
-      expect(runtime.steps.requeueDue.windows[hours].time?.average).toBe(turns ? 1000 : undefined)
+      expect(at(runtime, "workflow", "windows", hours)).toMatchObject({ count: turns + admitted + 4, completed: turns + items })
+      expect(at(runtime, "edges", timer, "windows", hours)).toMatchObject({ completed: turns, finishedThrough: turns })
+      expect(at(runtime, "ends", "checked", "windows", hours, "completed")).toBe(turns)
+      expect(at(runtime, "ends", "failed", "windows", hours, "completed")).toBe(items)
+      expect(at(runtime, "edges", feedback, "windows", hours)).toMatchObject({ count: admitted + 4, finishedThrough: items })
+      expect(at(runtime, "edges", usable, "windows", hours)).toMatchObject({ count: admitted, finishedThrough: items })
+      expect(at(runtime, "steps", "calibrate", "windows", hours, "time")).toEqual(items
+        ? { total: items * 1000, average: 1000, p50: 500, p90: 1500, p99: 1500 } : NOTHING)
+      expect(at(runtime, "edges", feedback, "windows", hours, "wait")).toEqual(items
+        ? { total: items * 1000, average: 1000, p50: 500, p90: 1500, p99: 1500 } : NOTHING)
+      expect(at(runtime, "steps", "requeueDue", "windows", hours, "time")).toEqual(turns ? expect.objectContaining({ average: 1000 }) : NOTHING)
       const expected = new Map(Object.entries({
         requeueDue: { completed: turns, finishedThrough: turns },
         calibrate: { completed: admitted, finishedThrough: items },
         classify: { completed: items, finishedThrough: items },
       }))
       for (const { id } of graph.steps) {
-        expect(runtime.steps[id].windows[hours]).toMatchObject(expected.get(id) ?? { completed: 0, finishedThrough: 0 })
+        expect(at(runtime, "steps", id, "windows", hours)).toMatchObject(Option.getOrElse(Option.fromUndefinedOr(expected.get(id)), () => ({ completed: 0, finishedThrough: 0 })))
       }
     }
-    expect(runtime.steps.requeueDue.windows[168].time?.total).toBe(1230 * 1000)
-    expect(runtime.steps.calibrate.windows[24].time?.total).toBe(966 * 1000)
-    expect(runtime.edges[feedback].windows[24].wait?.total).toBe(966 * 1000)
+    expect(at(runtime, "steps", "requeueDue", "windows", 168, "time", "total")).toBe(1230 * 1000)
+    expect(at(runtime, "steps", "calibrate", "windows", 24, "time", "total")).toBe(966 * 1000)
+    expect(at(runtime, "edges", feedback, "windows", 24, "wait", "total")).toBe(966 * 1000)
   } finally {
     setSystemTime()
   }

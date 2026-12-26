@@ -5,6 +5,7 @@ import { v } from "convex/values"
 import { Array, Option, Record, Schema, Struct } from "effect"
 import * as computeProof from "../src/convex/computeProof"
 import schema from "../src/convex/schema"
+import { NOTHING } from "./answers"
 import {
   begin, component, complete, localConnection, MOUNT, owner, plan, pool, registration, resourceCall, startStep, submission, submit, unbound, vpcId, workflow, type Fixture,
 } from "./compute-fixture"
@@ -113,7 +114,6 @@ export interface Calls {
   readonly completed: Array<unknown>
   readonly forwarded: Array<unknown>
 }
-const NOTHING = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))("null")
 export const NEW_TASK = "new-task"
 type Binding = Row<"resourceBindings">
 

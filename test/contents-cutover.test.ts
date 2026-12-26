@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { ApiFromModules } from "convex/server"
 import { defineTestApp, type ComponentRegistration } from "convex-test"
-import { Option } from "effect"
+import { Option, Struct } from "effect"
 import { lineIdOf, noSpend, nothingUsed } from "@jive-sh/workflow-platform"
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
 import { mutation, query } from "@jive-sh/workflow-platform/component/_generated/server.js"
@@ -21,8 +21,8 @@ const projects = Array.from({ length: 4 }, (_, i) => ({ documentId: "fixture", t
 const pendingTurn = mutation({
   args: {},
   handler: async ctx => {
-    const current = await ctx.db.query("workflows").unique()
-    if (current?.name !== hourly) throw new Error("Missing hourly workflow")
+    const current = Option.getOrThrowWith(Option.filter(Option.fromNullOr(await ctx.db.query("workflows").unique()), ({ name }) => name === hourly),
+      () => new Error("Missing hourly workflow"))
     const enteredAt = Date.now()
     const startedBy = "timer.1.hour"
     const task = await ctx.db.insert("tasks", { workflow: hourly, fields: { projects }, files: [] })
@@ -81,16 +81,18 @@ test("Contents 0.4 preserves a 0.3 hourly run, its four child identities and the
     tabs: await t.query(tabs.fixture.pendingState, {}),
   })
   const before = await snapshot()
-  expect(before.turn.children.map(row => row.task)).toEqual(before.tabs.tasks.map(row => row._id))
+  expect(before.turn.children.map(Struct.pick(["task"]))).toEqual(before.tabs.tasks.map(row => ({ task: row._id })))
   expect(before.tabs.flows).toHaveLength(4)
-  expect(before.turn.runs[0]?.status).toBe("running")
+  expect(before.turn.runs).toMatchObject([{ status: "running" }])
   for (const workflow of [child, hourly] as const) {
     await t.mutation(internal.workflows.registerOne, { workflow, hooks })
     const component = app.components[workflow]
-    expect((await t.query(component.workflows.get, { workflow }))?.package?.version).toBe("0.4.0")
+    const registered = Option.getOrThrow(Option.fromNullOr(await t.query(component.workflows.get, { workflow })))
+    expect(registered).toMatchObject({ package: { version: "0.4.0" } })
     expect(await snapshot()).toEqual(before)
   }
   const waiting = await t.query(tabs.workflows.counts, { workflow: child })
-  expect(waiting.lines.find(row => row.line === lineIdOf({ from: { event: "task" }, to: { step: "contents" } }))?.tasks).toBe(4)
+  const contents = lineIdOf({ from: { event: "task" }, to: { step: "contents" } })
+  expect(waiting.lines.filter(row => row.line === contents)).toEqual([{ line: contents, tasks: 4 }])
   expect((await t.query(parent.workflows.counts, { workflow: hourly })).steps).toEqual([{ step: child, tasks: 1 }])
 })

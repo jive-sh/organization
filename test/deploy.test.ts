@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { fileURLToPath } from "node:url"
 import { BunServices } from "@effect/platform-bun"
-import { Effect, pipe, Redacted } from "effect"
+import { Effect, Option, pipe, Redacted, Schema } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { makeFunctionReference } from "convex/server"
 import { ConvexCliDeployer, DEPLOY_SETUP_DEFAULTS } from "jive-abstract-organization"
@@ -17,7 +17,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
    * key, with only the variables a deploy job has: no stray `CONVEX_*` one, and `.env.local` left as it was.
    */
   test("the deploy pushes the app and registers its workflows, and no one without the deployment's key or a token the server trusts can call any of it", async () => {
-    const config = (await Bun.file(new URL("../.convex/local/default/config.json", import.meta.url)).json()) as { adminKey: string }
+    const config = Schema.decodeUnknownSync(Schema.Struct({ adminKey: Schema.String }))(await Bun.file(new URL("../.convex/local/default/config.json", import.meta.url)).json())
     const envBefore = await Bun.file(new URL("../.env.local", import.meta.url)).text()
     await Effect.runPromise(
       pipe(
@@ -26,7 +26,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
             spawner: yield* ChildProcessSpawner.ChildProcessSpawner,
             convex: fileURLToPath(new URL("../node_modules/.bin/convex", import.meta.url)),
             cwd: fileURLToPath(new URL("..", import.meta.url)),
-            base: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
+            base: Option.getOrThrow(Option.all({ PATH: Option.fromUndefinedOr(process.env["PATH"]), HOME: Option.fromUndefinedOr(process.env["HOME"]) })),
           })
           yield* Effect.gen(() => deployer.deploy({ hosting: "selfHosted", url, adminKey: Redacted.make(config.adminKey) }, {
             ...DEPLOY_SETUP_DEFAULTS,

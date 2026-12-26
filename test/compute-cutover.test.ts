@@ -4,12 +4,15 @@ import { defineTestApp } from "convex-test"
 import { defineSchema, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server"
 import { v } from "convex/values"
 import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows"
+import { Array, Option, Record } from "effect"
 import manifest from "../package.json"
 import * as computeLauncher from "../src/convex/computeLauncher"
+import { platformOf } from "../src/convex/platform"
 import schema from "../src/convex/schema"
+import { at, NOTHING } from "./answers"
 import {
   begin, claim, complete, component, connection, createdShareId, disable, finish, fixture as makeFixture, identity, issuer, leaseMs, localConnection, machine,
-  owner, plan, platformComponent, pool, registration, reservedShareId, resourceCall, share, submission, submit, take, vpcId, withWorkerSigning, workflow, type Fixture,
+  owner, plan, pool, registration, reservedShareId, resourceCall, share, submission, submit, take, vpcId, withWorkerSigning, workflow, type Fixture,
 } from "./compute-fixture"
 
 const resource = "machines"
@@ -20,6 +23,13 @@ const steps = [{ workflow, step: "onMountedMachine" }]
 const available = [{ resource, most: 1, steps: ["seedInputs", "onMountedMachine", "cleanupInputs"] }]
 const other = { ...plan, fixture: "proof-123456789abcdef0123456789abcdef0", job: "43-1" }
 withWorkerSigning()
+
+/** The one row of a table. */
+const onlyRow = (t: Fixture, table: "computeProofs" | "computeLaunches"): Promise<unknown> => t.run((ctx) => ctx.db.query(table).unique())
+/** What a workflow's `resource` is bound to. */
+const bindingOf = async (t: Fixture, name: string, workflowName: string = workflow) => Option.getOrThrow(Option.fromNullOr(await t.run((ctx) =>
+  ctx.db.query("resourceBindings").withIndex("by_workflow_resource", (q) => q.eq("workflow", workflowName).eq("resource", name)).unique())))
+const taskOf = (t: Fixture, task: string): Promise<unknown> => t.query(component.tasks.get, { task })
 
 async function launch(t: Fixture, id: string) {
   return t.run((ctx) => ctx.db.insert("computeLaunches", {
@@ -52,7 +62,7 @@ test("only a serialized run with a matching create receipt can remove temporary 
   await t.mutation(disable, owner)
   const removed = { shareId: createdShareId, status: "missing" }
   await expect(t.mutation(finish, { ...owner, removed })).rejects.toThrow("exact removal")
-  expect(await t.run(ctx => ctx.db.query("computeProofs").unique())).toMatchObject({
+  expect(await onlyRow(t, "computeProofs")).toMatchObject({
     ownership: "ambiguous", filesystem: id, allocationAttempted: true, armedAt: expect.any(Number),
   })
   const creation = { status: "created", shareId: createdShareId, region: plan.region }
@@ -69,7 +79,7 @@ test("only a serialized run with a matching create receipt can remove temporary 
   await t.mutation(removing, { ...owner, shareId: createdShareId })
   await expect(t.mutation(finish, { ...owner, removed: { ...removed, shareId: reservedShareId } })).rejects.toThrow("exact removal")
   await t.mutation(finish, { ...owner, removed })
-  expect(await t.run(ctx => ctx.db.query("computeProofs").unique())).toMatchObject({
+  expect(await onlyRow(t, "computeProofs")).toMatchObject({
     ownership: "owned", creation, filesystem: id, providerName: "jive-" + pool + "-" + name,
     createdAt: expect.any(Number), removalRequestedAt: expect.any(Number), deletedAt: expect.any(Number), verified: false,
   })
@@ -86,19 +96,16 @@ test("a same-team sibling cannot replace the installed connection for the proof 
   await expect(t.mutation(begin, { ...plan, binding: { ...plan.binding, connection: sibling } }))
     .rejects.toThrow("Invalid proof identity")
   await t.mutation(begin, plan)
-  const worker = await t.run(ctx => ctx.db.query("resourceBindings").withIndex("by_workflow_resource",
-    q => q.eq("workflow", workflow).eq("resource", "machines")).unique())
-  if (!worker) throw new Error("Missing installed worker pool")
+  const worker = await bindingOf(t, "machines")
   await t.run(ctx => ctx.db.patch(worker._id, { connection: sibling }))
   await expect(t.mutation(submit, submission)).rejects.toThrow("declared worker pool")
   await t.run(ctx => ctx.db.patch(worker._id, { connection }))
   const task = await t.mutation(submit, submission)
-  expect(await t.run(ctx => ctx.db.query("computeProofs").unique())).toMatchObject({ task, connection, filesystem: share })
-  expect(await t.run(ctx => ctx.db.query("resourceBindings").withIndex("by_workflow_resource",
-    q => q.eq("workflow", workflow).eq("resource", "inputs")).unique())).toMatchObject({ connection, instance: share })
+  expect(await onlyRow(t, "computeProofs")).toMatchObject({ task, connection, filesystem: share })
+  expect(await bindingOf(t, "inputs")).toMatchObject({ connection, instance: share })
   await t.mutation(claim, { workflow })
   await t.finishAllScheduledFunctions(() => {})
-  expect(await t.run(ctx => ctx.db.query("computeLaunches").unique())).toMatchObject({
+  expect(await onlyRow(t, "computeLaunches")).toMatchObject({
     connection: localConnection, holder: "workflow:computeMountCheck", assignment: { mount: "computeDigitalOcean" },
     receipt: { organization: "jive-sh", pool },
   })
@@ -107,7 +114,7 @@ test("a same-team sibling cannot replace the installed connection for the proof 
 
 test("normal requests still launch without storage after a lost proof submission reply", async () => {
   const t = await fixture(false)
-  const normal = platformComponent("computeCheck")
+  const normal = platformOf("computeCheck")
   expect(manifest.jive.organization.resources.map(({ workflow, resource }) => [workflow, resource])).toEqual([["computeCheck", "machines"], [workflow, "machines"]])
   expect(manifest.jive.organization.namedResources.some((entry) => String(entry.type) === "filesystem")).toBe(false)
   await t.mutation(component.workflows.register, registration)
@@ -116,8 +123,8 @@ test("normal requests still launch without storage after a lost proof submission
   await expect(t.mutation(begin, other)).rejects.toThrow("previous proof")
   const submitted = await t.mutation(submit, submission)
   expect(await t.mutation(submit, submission)).toBe(submitted)
-  expect(await t.mutation(disable, owner)).toEqual({ disabled: true, verified: false, fixtureCleaned: false, placedWorker: null })
-  expect(await t.mutation(disable, owner)).toEqual({ disabled: true, verified: false, fixtureCleaned: false, placedWorker: null })
+  expect(await t.mutation(disable, owner)).toEqual({ disabled: true, verified: false, fixtureCleaned: false, placedWorker: NOTHING })
+  expect(await t.mutation(disable, owner)).toEqual({ disabled: true, verified: false, fixtureCleaned: false, placedWorker: NOTHING })
   await expect(t.mutation(submit, submission)).rejects.toThrow("not active")
   await expect(t.mutation(finish, { ...owner, preserved: reservedShareId })).rejects.toThrow("reservation cleanup")
   await expect(t.mutation(begin, other)).rejects.toThrow("previous proof")
@@ -132,9 +139,8 @@ test("normal requests still launch without storage after a lost proof submission
   const task = await t.mutation(makeFunctionReference<"mutation">("workflows:createTask"), request)
   await t.mutation(claim, { workflow: "computeCheck" })
   await t.finishAllScheduledFunctions(() => {})
-  const row = await t.run((ctx) => ctx.db.query("computeLaunches").unique())
-  if (!row?.assignment) throw new Error("Missing ordinary launch")
-  expect(row.assignment.machine.filesystems).toEqual([])
+  const row = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computeLaunches").unique())))
+  expect(Option.getOrThrow(Option.fromUndefinedOr(row.assignment)).machine.filesystems).toEqual([])
   expect(t.lifecycle).toEqual(["createBound " + row.worker])
   const device = "compute:" + row.worker
   const signed = t.withIdentity({ issuer, subject: device, organization: "jive-sh", purpose: "work",
@@ -149,7 +155,7 @@ test.each([
   { outcome: "failed probe" },
   { outcome: "failed cleanup" },
 ])("only the live pinned run can rendezvous before writing, verifying, or cleaning the fixture ($outcome)", async ({ outcome }) => {
-  const grants: string[][] = []
+  const grants = Array.empty<ReadonlyArray<string>>()
   const t = await fixture(false, [localConnection], grants)
   await t.mutation(component.workflows.register, registration)
   await t.mutation(begin, plan)
@@ -162,15 +168,17 @@ test.each([
     await t.mutation(claim, { workflow })
     await t.finishAllScheduledFunctions(() => {})
     // A provider can deliver the worker before the next observation transitions it to running.
-    const row = await t.run(ctx => ctx.db.query("computeLaunches").withIndex("by_workflow_state",
-      q => q.eq("workflow", workflow).eq("state", "starting")).unique())
-    if (!row?.assignment?.identity || row.awaitingCreate) throw new Error("Missing dispatched launch identity")
-    expect(row.assignment.machine.filesystems).toHaveLength(1)
-    expect(row.assignment.machine.filesystems[0]).not.toHaveProperty("immutableId")
+    const row = Option.getOrThrow(Option.fromNullOr(await t.run(ctx => ctx.db.query("computeLaunches").withIndex("by_workflow_state",
+      q => q.eq("workflow", workflow).eq("state", "starting")).unique())))
+    const assignment = Option.getOrThrow(Option.fromUndefinedOr(row.assignment))
+    const assignmentIdentity = Option.getOrThrow(Option.fromUndefinedOr(assignment.identity))
+    if (Option.contains(Option.fromUndefinedOr(row.awaitingCreate), true)) throw new Error("The launch still waits for its machine")
+    expect(assignment.machine.filesystems).toHaveLength(1)
+    expect(assignment.machine.filesystems.filter((filesystem) => "immutableId" in filesystem)).toEqual([])
     const signed = machine(t, row.worker)
-    const taken = await signed.mutation(take, { steps: [{ workflow, step }], leaseMs })
+    const taken: unknown = await signed.mutation(take, { steps: [{ workflow, step }], leaseMs })
     expect(taken).toMatchObject({ task: { id: task }, step })
-    return { row, signed, run: taken.run }
+    return { worker: row.worker, assignmentIdentity, signed, run: String(at(taken, "run")) }
   }
 
   const place = { resource: "machines", module: "workers", function: "getPlacement" }
@@ -178,16 +186,13 @@ test.each([
   await expect(seed.signed.mutation(complete, { workflow, run: seed.run, endState: "seeded" })).rejects.toThrow("placement receipt")
   await expect(machine(t, pool + "/other").action(resourceCall, { ...place, run: seed.run })).rejects.toThrow()
   await expect(seed.signed.action(resourceCall, { ...place, run: seed.run, args: { worker: pool + "/other" } })).resolves.toMatchObject({ status: "refused" })
-  const binding = await t.run(ctx => ctx.db.query("resourceBindings").withIndex("by_workflow_resource",
-    q => q.eq("workflow", workflow).eq("resource", "inputs")).unique())
-  if (!binding) throw new Error("Missing proof input binding")
+  const binding = await bindingOf(t, "inputs")
   const replacement = { instance: share, immutableId: createdShareId }
   const trusted = { instance: share, immutableId: reservedShareId }
   const callsBeforeRebind = t.lifecycle.length
   await t.run(ctx => ctx.db.patch(binding._id, replacement))
   await expect(seed.signed.action(resourceCall, { ...place, run: seed.run })).rejects.toThrow("pinned proof bindings")
-  const proof = await t.run(ctx => ctx.db.query("computeProofs").unique())
-  if (!proof) throw new Error("Missing proof receipt")
+  const proof = Option.getOrThrow(Option.fromNullOr(await t.run(ctx => ctx.db.query("computeProofs").unique())))
   await t.run(ctx => ctx.db.patch(proof._id, { share: { ...submission.share, status: "found", ready: true, shareId: createdShareId } }))
   await expect(seed.signed.action(resourceCall, { ...place, run: seed.run })).rejects.toThrow("launch assignment no longer matches")
   expect(t.lifecycle).toHaveLength(callsBeforeRebind)
@@ -202,8 +207,9 @@ test.each([
 
   if (outcome !== "checked") {
     const fail = makeFunctionReference<"mutation">("workers:fail")
-    const probe = partial ? undefined : await start("onMountedMachine")
-    if (probe) {
+    const maybeProbe = partial ? Option.none() : Option.some(await start("onMountedMachine"))
+    if (Option.isSome(maybeProbe)) {
+      const probe = maybeProbe.value
       await probe.signed.action(resourceCall, { ...place, run: probe.run })
       await probe.signed.mutation(fail, { workflow, run: probe.run, error: "Unexpected contents" })
     }
@@ -218,14 +224,14 @@ test.each([
     const fixtureCleaned = outcome !== "failed cleanup"
     if (fixtureCleaned) await cleaner.signed.mutation(complete, cleaned)
     else await cleaner.signed.mutation(fail, { workflow, run: cleaner.run, error: "Unknown fixture owner" })
-    expect((await t.query(component.tasks.get, { task }))?.endedAs).toBe("failed")
+    expect(await taskOf(t, task)).toMatchObject({ endedAs: "failed" })
     await t.mutation(claim, { workflow })
     await t.finishAllScheduledFunctions(() => {})
     expect(await t.mutation(disable, owner)).toEqual({
-      disabled: true, verified: false, fixtureCleaned, placedWorker: probe?.row.worker ?? null,
+      disabled: true, verified: false, fixtureCleaned, placedWorker: Option.match(maybeProbe, { onNone: () => NOTHING, onSome: ({ worker }) => worker }),
     })
     const receipt = { ...owner, preserved: reservedShareId,
-      ...(probe ? { drained: { worker: probe.row.worker, machineRemovedAt: Date.now() } } : {}) }
+      ...Record.getSomes({ drained: Option.map(maybeProbe, ({ worker }) => ({ worker, machineRemovedAt: Date.now() })) }) }
     if (fixtureCleaned) await t.mutation(finish, receipt)
     else await expect(t.mutation(finish, receipt)).rejects.toThrow("reservation cleanup")
     expect(grants).toEqual([["run"], ["mount", "run"], ["run"]])
@@ -244,14 +250,14 @@ test.each([
   t.placement.vpcId = vpcId
   await expect(probe.signed.mutation(complete, { workflow, run: probe.run, endState: "checked" })).rejects.toThrow("placement receipt")
   expect(await probe.signed.action(resourceCall, { ...place, run: probe.run })).toEqual({ status: "verified" })
-  const report = JSON.stringify({ worker: probe.row.worker, mount: {
+  const report = JSON.stringify({ worker: probe.worker, mount: {
     input: `/mnt/compute-check/${owner.fixture}/known.txt`, contents: "jive-compute-check\n", write: "EROFS",
   } })
   const body = new Blob([report], { type: "application/json" })
   const file = { name: "machine.json", ref: await t.run(ctx => ctx.storage.store(body)) }
   await probe.signed.mutation(makeFunctionReference<"mutation">("workers:recordFile"), { run: probe.run, ...file, size: body.size })
   await probe.signed.mutation(complete, {
-    workflow, run: probe.run, endState: "checked", fields: { ...owner, requestedBy: plan.job, machine: probe.row.worker },
+    workflow, run: probe.run, endState: "checked", fields: { ...owner, requestedBy: plan.job, machine: probe.worker },
     files: [file], note: "Known bytes, refused write (EROFS)",
   })
 
@@ -261,18 +267,18 @@ test.each([
   await t.mutation(claim, { workflow })
   await t.finishAllScheduledFunctions(() => {})
   expect(await t.mutation(disable, owner)).toEqual({
-    disabled: true, verified: true, fixtureCleaned: true, placedWorker: probe.row.worker,
+    disabled: true, verified: true, fixtureCleaned: true, placedWorker: probe.worker,
   })
-  const drained = { worker: probe.row.worker, machineRemovedAt: Date.now() }
+  const drained = { worker: probe.worker, machineRemovedAt: Date.now() }
   await expect(t.mutation(finish, { ...owner, preserved: reservedShareId })).rejects.toThrow("worker cleanup")
   await t.mutation(finish, { ...owner, preserved: reservedShareId, drained })
-  expect(await t.run(ctx => ctx.db.query("computeProofs").unique())).toMatchObject({
+  expect(await onlyRow(t, "computeProofs")).toMatchObject({
     task, verified: true, report: file.ref, fixtureCleanedAt: expect.any(Number), workerRemovedAt: drained.machineRemovedAt,
-    placement: { run: probe.run, worker: probe.row.worker, assignmentIdentity: probe.row.assignment?.identity,
+    placement: { run: probe.run, worker: probe.worker, assignmentIdentity: probe.assignmentIdentity,
       shareId: reservedShareId, vpcId },
   })
-  expect((await t.query(component.tasks.get, { task }))?.files).toContainEqual(file)
-  expect(await t.run(async ctx => (await ctx.storage.get(file.ref))?.text())).toBe(report)
+  expect(at(await taskOf(t, task), "files")).toContainEqual(file)
+  expect(await t.run(async ctx => Option.getOrThrow(Option.fromNullOr(await ctx.storage.get(file.ref))).text())).toBe(report)
   expect(grants).toEqual([["run"], ["mount", "run"], ["run"]])
 })
 
@@ -293,24 +299,22 @@ test("a retained worker finishes only its existing run and occupies its slot unt
   }
   await t.mutation(component.workflows.register, { graph: old })
   const task = await t.mutation(component.tasks.create, { workflow, event: "request", fields: { fixture: "proof-0123456789abcdef0123456789abcdef" } })
-  const taken = await t.mutation(component.worker.take, { worker: device, steps, leaseMs })
-  if (!taken) throw new Error("The pre-upgrade worker did not acquire its run")
-  const run = taken.run
+  const { run } = Option.getOrThrow(Option.fromNullOr(await t.mutation(component.worker.take, { worker: device, steps, leaseMs })))
   await t.run((ctx) => ctx.db.insert("workerRuns", { run, task, device, workflow, step: "onMountedMachine", takenAt: Date.now() }))
   await t.mutation(component.workflows.register, registration)
   const demand = () => t.run(async (ctx) => {
-    const retained = await ctx.db.get(row)
-    const live = retained?.state === "ended" ? [] : [{ worker: id, resource }]
+    const { state } = Option.getOrThrow(Option.fromNullOr(await ctx.db.get(row)))
+    const live = state === "ended" ? [] : [{ worker: id, resource }]
     return ctx.runMutation(component.worker.machineDemand, { workflow, live, available })
   })
   expect(await demand()).toMatchObject({ start: [], drain: [] })
   expect(await t.mutation(claim, { workflow })).toMatchObject({ started: [], refreshed: 0 })
   await legacy.mutation(makeFunctionReference<"mutation">("workers:heartbeat"), { workflow, run, leaseMs })
   await legacy.mutation(makeFunctionReference<"mutation">("workers:complete"), { workflow, run, endState: "checked" })
-  const transitioned = await t.query(component.tasks.get, { task })
-  expect(transitioned?.stepRuns).toMatchObject([{ step: "onMountedMachine", worker: device, status: "ended", endState: "checked" }])
-  expect(transitioned?.endedAs).toBeUndefined()
-  expect(transitioned?.places).toMatchObject([{ place: "line:step.onMountedMachine.checked>step.cleanupInputs" }])
+  const transitioned = await taskOf(t, task)
+  expect(at(transitioned, "stepRuns")).toMatchObject([{ step: "onMountedMachine", worker: device, status: "ended", endState: "checked" }])
+  expect(transitioned).not.toHaveProperty("endedAs")
+  expect(at(transitioned, "places")).toMatchObject([{ place: "line:step.onMountedMachine.checked>step.cleanupInputs" }])
   const cleanup = [{ workflow, step: "cleanupInputs" }]
   expect(await legacy.mutation(take, { steps: cleanup, leaseMs, worker: "spoof" })).toBeNull()
   expect(await demand()).toMatchObject({ start: [], drain: [id] })
@@ -320,33 +324,29 @@ test("a retained worker finishes only its existing run and occupies its slot unt
   await expect(legacy.mutation(take, { steps: cleanup, leaseMs })).rejects.toThrow()
   expect(await demand()).toMatchObject({ start: ["cleanupInputs"], drain: [] })
   // The synthetic old task has no proof owner. Fail its pending cleanup without touching a filesystem.
-  const pending = await t.mutation(component.worker.take, { worker: "synthetic", steps: cleanup, leaseMs })
-  if (!pending || pending.task.id !== task) throw new Error("Missing legacy cleanup")
+  const pending = Option.getOrThrow(Option.fromNullOr(await t.mutation(component.worker.take, { worker: "synthetic", steps: cleanup, leaseMs })))
+  expect(pending.task.id).toBe(task)
   await t.mutation(component.worker.fail, { run: pending.run, error: "No proof owner" })
-  expect((await t.query(component.tasks.get, { task }))?.endedAs).toBe("failed")
+  expect(await taskOf(t, task)).toMatchObject({ endedAs: "failed" })
   await t.mutation(component.tasks.create, { workflow, event: "request", fields: { fixture: other.fixture, requestedBy: other.job } })
   await expect(legacy.mutation(take, { steps: [{ workflow, step: "seedInputs" }], leaseMs })).rejects.toThrow()
   expect(await demand()).toMatchObject({ start: ["seedInputs"], drain: [] })
   await t.mutation(claim, { workflow })
   await t.finishAllScheduledFunctions(() => {})
-  expect(t.lifecycle).toHaveLength(1)
-  expect(t.lifecycle[0]?.startsWith("createBound " + pool + "/")).toBe(true)
+  expect(t.lifecycle).toEqual([expect.stringMatching(new RegExp("^createBound " + pool + "/"))])
 })
 
 test("the normal workflow cannot start during preparation or substitute another connection", async () => {
   const t = await fixture(false)
-  const normal = platformComponent("computeCheck")
+  const normal = platformOf("computeCheck")
   await t.mutation(normal.workflows.register, { ...registration, graph: computeCheck.graph })
   await t.mutation(normal.tasks.create, { workflow: "computeCheck", event: "request", fields: {} })
-  const state = await t.run(ctx => ctx.db.query("computePreparation").unique())
-  if (!state) throw new Error("Missing preparation")
+  const state = Option.getOrThrow(Option.fromNullOr(await t.run(ctx => ctx.db.query("computePreparation").unique())))
   await t.run(ctx => ctx.db.patch(state._id, { active: false }))
   await expect(t.mutation(claim, { workflow: "computeCheck" })).rejects.toThrow("not active")
+  const binding = await bindingOf(t, "machines", "computeCheck")
   await t.run(async ctx => {
     await ctx.db.patch(state._id, { active: true })
-    const binding = await ctx.db.query("resourceBindings").withIndex("by_workflow_resource",
-      q => q.eq("workflow", "computeCheck").eq("resource", "machines")).unique()
-    if (!binding) throw new Error("Missing pool")
     await ctx.db.patch(binding._id, { connection: "computeDigitalOcean:missing" })
   })
   await t.mutation(claim, { workflow: "computeCheck" })
@@ -359,11 +359,11 @@ test("the trusted launch row prevents a writable worker from directly taking the
   const task = await t.mutation(component.tasks.create, { workflow, event: "request", fields: { fixture: "proof-0123456789abcdef0123456789abcdef" } })
   await t.mutation(claim, { workflow })
   await t.finishAllScheduledFunctions(() => {})
-  const row = await t.run((ctx) => ctx.db.query("computeLaunches").unique())
-  if (!row?.assignment) throw new Error("The platform did not record the worker assignment")
-  const { assignment, worker } = row
+  const row = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computeLaunches").unique())))
+  const assignment = Option.getOrThrow(Option.fromUndefinedOr(row.assignment))
+  const { worker } = row
   expect(assignment.machine.filesystems).toMatchObject([{ filesystem: share, path: "/mnt/compute-check" }])
-  expect(assignment.identity).toEqual(expect.any(String))
+  expect(assignment).toMatchObject({ identity: expect.any(String) })
   const writable = { ...assignment, machine: { ...assignment.machine,
     filesystems: assignment.machine.filesystems.map((mount) => ({ ...mount, readOnly: false })),
   } }
@@ -376,9 +376,7 @@ test("the trusted launch row prevents a writable worker from directly taking the
   await t.run((ctx) => ctx.db.patch(row._id, { step: "onMountedMachine" }))
   expect(await signed.mutation(take, offer)).toBeNull()
   await t.run((ctx) => ctx.db.patch(row._id, { assignment }))
-  const binding = await t.run((ctx) => ctx.db.query("resourceBindings").withIndex("by_workflow_resource",
-    (q) => q.eq("workflow", workflow).eq("resource", "inputs")).unique())
-  if (!binding) throw new Error("No test filesystem binding")
+  const binding = await bindingOf(t, "inputs")
   await t.run((ctx) => ctx.db.patch(row._id, { step: "seedInputs" }))
   const seedOffer = { ...offer, steps: [{ workflow, step: "seedInputs" }] }
   await t.run((ctx) => ctx.db.patch(binding._id, { instance: pool + "/changed" }))
@@ -414,14 +412,15 @@ test("the installed launcher migrates the stored owner before activation and fai
     }),
   })
   const prepare = makeFunctionReference<"mutation">("computeLauncher:prepare")
-  const active = () => t.run((ctx) => ctx.db.query("computePreparation").unique())
+  const active = (): Promise<unknown> => t.run((ctx) => ctx.db.query("computePreparation").unique())
   const binding = await t.run((ctx) => ctx.db.insert("resourceBindings", {
     workflow, resource: "inputs", provider: "compute", type: "volume",
     connection: mount + ":test", instance: "jive-compute-test/compute-check-inputs",
   }))
+  const stored = (): Promise<unknown> => t.run((ctx) => ctx.db.get(binding))
   await expect(t.mutation(prepare, { organization })).rejects.toThrow("mixed grants")
   expect(await active()).toBeNull()
-  expect((await t.run((ctx) => ctx.db.get(binding)))?.type).toBe("volume")
+  expect(await stored()).toMatchObject({ type: "volume" })
   mixed = false
   expect(await t.mutation(prepare, { organization })).toEqual({ grants: 1, resources: 1 })
   expect(await t.mutation(prepare, { organization })).toEqual({ grants: 0, resources: 0 })
@@ -429,7 +428,7 @@ test("the installed launcher migrates the stored owner before activation and fai
   await expect(t.mutation(prepare, { organization, provision: [{
     connection: mount + ":test", instance: "foreign/inputs",
   }] })).rejects.toThrow("outside")
-  expect(await t.run((ctx) => ctx.db.get(binding))).toMatchObject({
+  expect(await stored()).toMatchObject({
     type: "filesystem", connection: mount + ":test", instance: "jive-compute-test/compute-check-inputs",
   })
   const scheduled = () => t.run(async ctx => {
@@ -442,11 +441,10 @@ test("the installed launcher migrates the stored owner before activation and fai
   expect(await active()).toMatchObject({ active: true })
   const pending = await scheduled()
   expect(pending).toHaveLength(1)
-  const wake = pending[0]
-  if (!wake) throw new Error("No scheduled wake")
-  expect(await t.run(ctx => ctx.db.query("computeSchedules").unique())).toMatchObject({
+  const wake = Option.getOrThrow(Array.head(pending))
+  expect(await t.run(ctx => ctx.db.query("computeSchedules").collect())).toMatchObject([{
     module: "computeLauncher", job: wake._id,
-  })
+  }])
   await t.mutation(makeFunctionReference<"mutation">("computeLauncher:wake"), { generation: "stale" })
   expect(await scheduled()).toEqual(pending)
   await t.run(ctx => ctx.scheduler.cancel(wake._id))

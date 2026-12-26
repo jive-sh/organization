@@ -1,35 +1,31 @@
 import { afterEach, beforeEach, expect } from "bun:test"
-import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
 import platformSchema from "@jive-sh/workflow-platform/component/schema.ts"
 import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts"
 import * as worker from "@jive-sh/workflow-platform/component/worker.ts"
 import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts"
 import { convexTest } from "convex-test"
-import { componentsGeneric, defineSchema, internalActionGeneric, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server"
+import { defineSchema, internalActionGeneric, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server"
 import { v } from "convex/values"
-import { Array, Option, Predicate, Record, Schema } from "effect"
+import { Array, Option, Record, Schema } from "effect"
 import { newWorkerSigningKey } from "jive-abstract-organization/app/index.js"
 import { computeMountCheck } from "jive-agentic-workflow-compute-check/workflows"
 import { compute } from "jive-resource-provider-compute"
 import manifest from "../package.json"
 import * as computeLauncher from "../src/convex/computeLauncher"
 import * as computeProof from "../src/convex/computeProof"
+import { platformOf } from "../src/convex/platform"
 import schema from "../src/convex/schema"
 import * as workers from "../src/convex/workers"
 import * as installation from "../src/convex/workflows"
+import { NOTHING } from "./answers"
 
 /**
  * The installed launcher, workflows and proof, on a fake DigitalOcean connector. Only the provider is simulated: the
  * launcher signs a short-lived token with an ephemeral test key, and nothing leaves this process.
  */
 
-const isPlatformComponent = (component: unknown): component is ComponentApi => Predicate.isNotNullish(component)
-/** The workflow platform's component installed for `name`. */
-export const platformComponent = (name: string): ComponentApi =>
-  Option.getOrThrow(Option.filter(Option.fromNullishOr<unknown>(componentsGeneric()[name]), isPlatformComponent))
-
 export const workflow = "computeMountCheck"
-export const component = platformComponent(workflow)
+export const component = platformOf(workflow)
 export const take = makeFunctionReference<"mutation">("workers:take")
 export const claim = makeFunctionReference<"mutation">("computeLauncher:claim")
 export const workerPool = Option.getOrThrow(Array.findFirst(manifest.jive.organization.namedResources, (entry) => entry.name === "computeCheckWorkers"))
@@ -60,8 +56,7 @@ export const registration = {
   package: { name: "jive-agentic-workflow-compute-check", version: manifest.dependencies["jive-agentic-workflow-compute-check"] },
 }
 
-/** JSON's null, which the connector answers for what isn't there. */
-const NOTHING = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))("null")
+/** The step a machine took, as the organization answers it. */
 const Taken = Schema.Struct({ run: Schema.String, step: Schema.String, task: Schema.Struct({ id: Schema.String }) })
 
 const grantValidator = v.object({ resourceType: v.string(), permission: v.string(), instance: v.string(), immutableId: v.optional(v.string()) })
