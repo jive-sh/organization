@@ -1,5 +1,6 @@
 import { componentsGeneric } from "convex/server"
-import { connectorFunctions } from "jive-abstract-organization/app/index.js"
+import { Option } from "effect"
+import { CONNECTOR_DEFAULTS, connectorFunctions } from "jive-abstract-organization/app/index.js"
 import { connectors, organization } from "./installed"
 import { repositoryAccounts } from "./repositoryAccounts"
 
@@ -52,8 +53,9 @@ export const {
   _readPendingConnect,
   _clearPendingConnect,
 } = connectorFunctions({
+  ...CONNECTOR_DEFAULTS,
   organization,
   installed: connectors,
-  repositoryAccounts,
+  maybeRepositoryAccounts: Option.some(repositoryAccounts),
   components: componentsGeneric(),
 })

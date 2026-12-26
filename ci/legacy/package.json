@@ -1,0 +1,11 @@
+{
+  "name": "jive-sh-organization-legacy-workflows",
+  "description": "The earlier workflow releases that ci/prepare-legacy.ts stages, to test that their queued work survives an upgrade.",
+  "private": true,
+  "dependencies": {
+    "installed-skill-refinement": "npm:jive-agentic-workflow-skill-refinement@0.8.0",
+    "previous-command-docs": "npm:jive-agentic-workflow-command-doc-maintenance@0.3.0",
+    "previous-skill-refinement": "npm:jive-agentic-workflow-skill-refinement@0.7.0",
+    "workflow-platform-v2": "npm:@jive-sh/workflow-platform@2.7.1"
+  }
+}

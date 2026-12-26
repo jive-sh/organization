@@ -1,5 +1,6 @@
 import { componentsGeneric, httpRouter, makeFunctionReference } from "convex/server"
-import { computeFunctions, connectorFunctions, installCiHttp, lockCallback, managedWorkerTokenHttp, ORGANIZATION_WORKER_JWKS_PATH, organizationWorkerJwks, workerHttp } from "jive-abstract-organization/app/index.js"
+import { Option } from "effect"
+import { computeFunctions, CONNECTOR_DEFAULTS, connectorFunctions, installCiHttp, lockCallback, managedWorkerTokenHttp, ORGANIZATION_WORKER_JWKS_PATH, organizationWorkerJwks, workerHttp } from "jive-abstract-organization/app/index.js"
 import manifest from "../../package.json"
 import { connectors, organization } from "./installed"
 import { repositoryAccounts } from "./repositoryAccounts"
@@ -9,7 +10,7 @@ import { access } from "./workers"
 const compute = computeFunctions({ organization, installed: connectors, mount: "computeDigitalOcean", system: "digitalocean", components: componentsGeneric() })
 const http = httpRouter()
 http.route({ path: compute.workerReportPath, method: "POST", handler: compute.workerReport })
-const api = connectorFunctions({ organization, installed: connectors, components: componentsGeneric(), repositoryAccounts,
+const api = connectorFunctions({ ...CONNECTOR_DEFAULTS, organization, installed: connectors, components: componentsGeneric(), maybeRepositoryAccounts: Option.some(repositoryAccounts),
   npmProvisionOnUnprotectedRef: manifest.jive.organization.npmProvisionOnUnprotectedRef })
 // Deploy-only CI routes (pipelineJobOf) plus CLI v2 `/ci/connectors/discover` and `/ci/connectors/on` (pipelineJobOf or narrow pipelineCiJobOf).
 installCiHttp(http, { organization, installed: connectors, observeJob: repositoryAccounts.observeJob, operations: { ...api.ci, ...compute.ci }, lockPreparation: lockCallback("dependencies") })
