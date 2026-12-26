@@ -95,7 +95,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
   `activityRuntime` with a workflow name and a Unix timestamp in milliseconds. The comment-answering package
   supplies the diagram labels through `withoutStyleJudge`. The registered workflow and worker still come from
   0.4.0 until the organization binds the classifier required by later versions.
-- `connectors.ts` holds the organization's connection inventory (`connectors:connections`) and the functions a job of
+- `connectors.ts` holds the organization's connection inventory (`connectors:connections`), the strictly internal
+  deploy-time cross-resource setup runner (`connectors:runDeploySetup`, introduced in `jive-abstract-organization`
+  0.35.0), and the functions a job of
   one of jive-sh's repositories, or a person Jive signed a token for, calls on its connectors (`connectors:call`,
   `connectors:issue`, an owner's `connectors:allow`). It also exports the generic CLI v2 connector surface introduced in
   `jive-abstract-organization` 0.34.0 (`connectors:discover`, `connectors:connect`, `connectors:pollConnect`,

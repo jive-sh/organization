@@ -287,12 +287,13 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-test("connectors module preserves existing exports and wires every 0.34.0 CLI v2 endpoint and internal helper", () => {
+test("connectors module preserves existing exports and wires every 0.34.0 CLI v2 endpoint and 0.35.0 runDeploySetup internal action", async () => {
   const expectedExports = [
     // Existing exports
     "connections",
     "serverEnvironment",
     "configurePasskeySigners",
+    "runDeploySetup",
     "call",
     "issue",
     "allow",
@@ -324,6 +325,15 @@ test("connectors module preserves existing exports and wires every 0.34.0 CLI v2
   for (const name of expectedExports) {
     expect(Object.hasOwn(connectors, name)).toBe(true)
   }
+  expect(connectors.runDeploySetup.isAction).toBe(true)
+  expect(connectors.runDeploySetup.isInternal).toBe(true)
+  expect("isPublic" in connectors.runDeploySetup).toBe(false)
+
+  const { t } = makeFixture()
+  const report = await t.action(makeFunctionReference<"action">("connectors:runDeploySetup"), {
+    resources: [],
+  })
+  expect(report).toEqual({ status: "ready", results: [] })
 })
 
 test("CLI v2 auth gates: unauthenticated and wrong-org refused; members can discover/on but only owners manage", async () => {
