@@ -207,15 +207,6 @@
     "environment": "latest"
   },
   {
-    "packageName": "jive-connector-skill-sync",
-    "repositoryId": "1489094915",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-connector-skill-sync"
-    },
-    "environment": "latest"
-  },
-  {
     "packageName": "jive-connector-typesafe",
     "repositoryId": "1489094180",
     "repository": {
