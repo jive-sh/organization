@@ -1,205 +1,32 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import type { WorkflowGraph } from "@jive-sh/workflow-platform"
-import platformSchema from "@jive-sh/workflow-platform/component/schema.ts"
-import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts"
-import * as worker from "@jive-sh/workflow-platform/component/worker.ts"
-import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts"
-import { convexTest, defineTestApp } from "convex-test"
-import { internalActionGeneric, componentsGeneric, defineSchema, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server"
+import { defineTestApp } from "convex-test"
+import { defineSchema, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server"
 import { v } from "convex/values"
-import { newWorkerSigningKey } from "jive-abstract-organization/app/index.js"
-import { compute } from "jive-resource-provider-compute"
 import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows"
-import * as computeLauncher from "../src/convex/computeLauncher"
-import * as computeProof from "../src/convex/computeProof"
-import * as workers from "../src/convex/workers"
-
-import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
-import * as installation from "../src/convex/workflows"
-import schema from "../src/convex/schema"
 import manifest from "../package.json"
+import * as computeLauncher from "../src/convex/computeLauncher"
+import schema from "../src/convex/schema"
+import {
+  begin, claim, complete, component, connection, createdShareId, disable, finish, fixture as makeFixture, identity, issuer, leaseMs, localConnection, machine,
+  owner, plan, platformComponent, pool, registration, reservedShareId, resourceCall, share, submission, submit, take, vpcId, withWorkerSigning, workflow, type Fixture,
+} from "./compute-fixture"
 
-const component = componentsGeneric().computeMountCheck as unknown as ComponentApi
-const take = makeFunctionReference<"mutation">("workers:take")
-const claim = makeFunctionReference<"mutation">("computeLauncher:claim")
-const workerPool = manifest.jive.organization.namedResources.find(entry => entry.name === "computeCheckWorkers")!
-const connection = workerPool.connection
-const localConnection = connection.split(":")[1]!
-const pool = "jive-compute-test"
-const share = pool + "/data"
-
-// Only the provider is simulated. The installed launcher signs a short-lived token with an ephemeral test key.
-async function fixture(withProofBindings = true, attachments: string[] = [localConnection], proofGrants: string[][] = []) {
-  const t = convexTest(schema, {
-    "./app/_generated/api.ts": async () => ({}),
-    "./app/computeProof.ts": async () => computeProof,
-    "./app/workers.ts": async () => workers,
-    "./app/workflows.ts": async () => installation,
-    "./app/computeLauncher.ts": async () => computeLauncher,
-  })
-  for (const name of [workflow, "computeCheck"]) t.registerComponent(name, platformSchema, {
-    "./platform/_generated/api.ts": async () => ({}),
-    "./platform/tasks.ts": async () => tasks,
-    "./platform/worker.ts": async () => worker,
-    "./platform/workflows.ts": async () => workflows,
-  })
-  const lifecycle: string[] = []
-  const permissions = new Map<string, string[]>()
-  const creators = new Map<string, string>()
-  const bound = {
-    connection: v.literal(localConnection), id: v.literal(pool),
-    caller: v.object({ organization: v.literal("jive-sh"), holder: v.string() }),
-  }
-  const lookup = { ...bound, worker: v.string() }
-  const resourceOf = (worker: string, ended: boolean) => ({
-    id: worker, pool, name: worker.slice(pool.length + 1), state: ended ? "succeeded" : "running",
-    exitCode: ended ? 0 : null, output: null, machines: 1, createdAt: 1, endedAt: ended ? 2 : null,
-  })
-  const owns = (holder: string, worker: string) => worker.startsWith(pool + "/") &&
-    creators.get(worker) === holder && permissions.get(holder)?.includes("run")
-  const placement = { region: "nyc2", vpcId, available: true }
-  t.registerComponent("computeDigitalOcean", defineSchema({}), {
-    "./connector/_generated/api.ts": async () => ({}),
-    "./connector/connection.ts": async () => ({
-      types: queryGeneric({ args: {}, handler: () => [
-        { provider: "compute", type: "worker", permissions: ["run"] },
-        { provider: "compute", type: "filesystem", permissions: ["mount", "administer"] },
-      ] }),
-      forOrganization: queryGeneric({ args: { organization: v.string() }, handler: () => attachments.map(connection => ({
-        connection, account: { id: "team", name: "Team" }, expiresAt: null,
-        resources: ["worker", "filesystem"].map((resourceType) => ({ provider: "compute", resourceType })),
-      })) }),
-      allow: mutationGeneric({ args: { organization: v.string(), connection: v.string(), holder: v.string(), grants: v.any() },
-        handler: (_, args) => {
-          expect(args.connection).toBe(localConnection)
-          expect(args.organization).toBe("jive-sh")
-          expect(["workflow:computeCheck", "workflow:computeMountCheck"]).toContain(args.holder)
-          const expected: Array<{ resourceType: string; permission: string; instance: string; immutableId?: string }> =
-            [{ resourceType: "worker", permission: "run", instance: pool }]
-          if (args.holder === "workflow:computeMountCheck" && args.grants.length === 2) {
-            expected.push({ resourceType: "filesystem", permission: "mount", instance: share, immutableId: reservedShareId })
-          }
-          const declared = args.grants.map((grant: { permission: string }) => grant.permission).sort()
-          permissions.set(args.holder, declared)
-          if (args.holder === "workflow:computeMountCheck") proofGrants.push(declared)
-          expect(args.grants).toHaveLength(expected.length)
-          for (const grant of expected) expect(args.grants).toContainEqual(grant)
-          return null
-        },
-      }),
-    }),
-    "./connector/workers.ts": async () => ({
-      createBound: internalActionGeneric({
-        args: { ...bound, spec: compute.resourceTypes.worker.spec },
-        handler: (_, { spec, id, caller }) => {
-          const worker = id + "/" + spec.name
-          const mounted = caller.holder === "workflow:computeMountCheck"
-          expect(spec.pool).toBe(id)
-          expect(spec.environment.JIVE_WORKER_ID).toBe(worker)
-          expect(caller.holder).toBe("workflow:" + spec.environment.JIVE_WORKFLOW)
-          expect(permissions.get(caller.holder)).toEqual(mounted ? ["mount", "run"] : ["run"])
-          if (mounted) {
-            expect(spec.filesystems).toMatchObject([{ filesystem: share, path: "/mnt/compute-check" }])
-            expect(spec.filesystems[0]).not.toHaveProperty("immutableId")
-            expect(spec.filesystems[0]?.readOnly === true).toBe(spec.environment.JIVE_COMPUTE_STEP === "onMountedMachine")
-          } else expect(spec.filesystems).toEqual([])
-          if (creators.has(worker) && !owns(caller.holder, worker)) return { status: "refused", reason: "different creator" }
-          creators.set(worker, caller.holder)
-          lifecycle.push("createBound " + worker)
-          return { status: "ready", resource: resourceOf(worker, false) }
-        },
-      }),
-      getPlacement: internalActionGeneric({
-        args: lookup,
-        handler: (_, { caller, worker }) => {
-          expect(caller.holder).toBe("workflow:computeMountCheck")
-          lifecycle.push("getPlacement " + worker)
-          if (!owns(caller.holder, worker) || !placement.available) return { status: "missing" }
-          return { status: "found", dropletId: 10, region: placement.region, vpcId: placement.vpcId }
-        },
-      }),
-      getBound: internalActionGeneric({
-        args: lookup,
-        handler: (_, { caller, worker }) => {
-          if (!owns(caller.holder, worker)) return { status: "refused", reason: "different creator" }
-          lifecycle.push("getBound " + worker)
-          return { status: "found", resource: resourceOf(worker, true) }
-        },
-      }),
-      removeBound: internalActionGeneric({
-        args: lookup,
-        handler: (_, { caller, worker }) => {
-          if (!owns(caller.holder, worker)) return { status: "refused", reason: "different creator" }
-          lifecycle.push("removeBound " + worker)
-          creators.delete(worker)
-          return { status: "removed" }
-        },
-      }),
-    }),
-  })
-  await t.run(async (ctx) => {
-    await ctx.db.insert("computePreparation", { organization: "jive-sh", mount: "computeDigitalOcean", active: true, workerScopedPool: pool })
-  })
-  const bind = makeFunctionReference<"mutation">("workflows:bindResource")
-  for (const entry of manifest.jive.organization.resources) {
-    expect(entry).toMatchObject({ provider: "compute", name: workerPool.name, resource: "machines", type: "worker" })
-    await t.mutation(bind, { workflow: entry.workflow, resource: entry.resource, provider: entry.provider,
-      type: entry.type, connection, instance: workerPool.instance })
-  }
-  if (withProofBindings) await t.mutation(bind, { workflow, resource: "inputs", connection, instance: share, immutableId: reservedShareId })
-  return Object.assign(t, { lifecycle, placement })
-}
-const registration = { graph: computeMountCheck.graph, package: {
-  name: "jive-agentic-workflow-compute-check", version: manifest.dependencies["jive-agentic-workflow-compute-check"],
-} }
-
-const issuer = "https://fixture.convex.site"
-const previous = new Map(["CONVEX_SITE_URL", "CONVEX_CLOUD_URL", "WORKER_SIGNING_KEY"].map(key => [key, process.env[key]] as const))
-beforeEach(async () => {
-  process.env["CONVEX_SITE_URL"] = issuer
-  process.env["CONVEX_CLOUD_URL"] = "https://fixture.convex.cloud"
-  process.env["WORKER_SIGNING_KEY"] = await newWorkerSigningKey()
-})
-afterEach(() => {
-  for (const [key, value] of previous) {
-    if (value === undefined) delete process.env[key]
-    else process.env[key] = value
-  }
-})
-const workflow = "computeMountCheck"
 const resource = "machines"
-const leaseMs = 60_000
+const fixture = (withProofBindings = true, attachments: ReadonlyArray<string> = [localConnection], proofGrants: Array<ReadonlyArray<string>> = []) =>
+  makeFixture({ withProofBindings, attachments, proofGrants })
+
 const steps = [{ workflow, step: "onMountedMachine" }]
 const available = [{ resource, most: 1, steps: ["seedInputs", "onMountedMachine", "cleanupInputs"] }]
+const other = { ...plan, fixture: "proof-123456789abcdef0123456789abcdef0", job: "43-1" }
+withWorkerSigning()
 
-function machine(t: Awaited<ReturnType<typeof fixture>>, id: string) {
-  return t.withIdentity({
-    issuer, subject: `compute:${id}`, organization: "jive-sh", purpose: "work",
-    device: `compute:${id}`, deviceName: id, workflows: [workflow],
-  })
-}
-
-async function launch(t: Awaited<ReturnType<typeof fixture>>, id: string) {
+async function launch(t: Fixture, id: string) {
   return t.run((ctx) => ctx.db.insert("computeLaunches", {
     worker: id, workflow, resource, holder: "workflow:computeMountCheck", connection: localConnection,
     state: "running", startedAt: Date.now(), deadline: Date.now() + 600_000,
   }))
 }
-
-const begin = makeFunctionReference<"mutation">("computeProof:begin")
-const submit = makeFunctionReference<"mutation">("computeProof:submit")
-const disable = makeFunctionReference<"mutation">("computeProof:disable")
-const finish = makeFunctionReference<"mutation">("computeProof:finish")
-const resourceCall = makeFunctionReference<"action">("workers:resourceCall")
-const complete = makeFunctionReference<"mutation">("workers:complete")
-const reservedShareId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-const createdShareId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-const vpcId = "cccccccc-cccc-cccc-cccc-cccccccccccc"
-const owner = { fixture: "proof-0123456789abcdef0123456789abcdef" }
-const identity = { ...owner, account: "team", ownership: "reserved", region: "nyc2", job: "42-1" }
-const submission = { ...owner, share: { status: "found", shareId: reservedShareId, region: "nyc2", vpcIds: [vpcId], ready: true } }
-const plan = { ...identity, reservedShareId, binding: { workflow, resource: "inputs", connection, instance: share } }
-const other = { ...plan, fixture: "proof-123456789abcdef0123456789abcdef0", job: "43-1" }
 
 test("only a serialized run with a matching create receipt can remove temporary storage", async () => {
   const t = await fixture(false)
@@ -280,7 +107,7 @@ test("a same-team sibling cannot replace the installed connection for the proof 
 
 test("normal requests still launch without storage after a lost proof submission reply", async () => {
   const t = await fixture(false)
-  const normal = componentsGeneric().computeCheck as unknown as ComponentApi
+  const normal = platformComponent("computeCheck")
   expect(manifest.jive.organization.resources.map(({ workflow, resource }) => [workflow, resource])).toEqual([["computeCheck", "machines"], [workflow, "machines"]])
   expect(manifest.jive.organization.namedResources.some((entry) => String(entry.type) === "filesystem")).toBe(false)
   await t.mutation(component.workflows.register, registration)
@@ -508,7 +335,7 @@ test("a retained worker finishes only its existing run and occupies its slot unt
 
 test("the normal workflow cannot start during preparation or substitute another connection", async () => {
   const t = await fixture(false)
-  const normal = componentsGeneric().computeCheck as unknown as ComponentApi
+  const normal = platformComponent("computeCheck")
   await t.mutation(normal.workflows.register, { ...registration, graph: computeCheck.graph })
   await t.mutation(normal.tasks.create, { workflow: "computeCheck", event: "request", fields: {} })
   const state = await t.run(ctx => ctx.db.query("computePreparation").unique())
