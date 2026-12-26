@@ -154,6 +154,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     }
     for (const path of [
       "connectors:connectFromVariable",
+      "connectors:removeResource",
       "connectors:sealForImport",
       "connectors:configurePasskeySigners",
       "connectors:runDeploySetup",

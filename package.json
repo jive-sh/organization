@@ -28,17 +28,18 @@
   "devDependencies": {
     "@types/bun": "1.4.4",
     "convex-test": "0.0.76",
+    "jive-abstract-library": "0.19.1",
     "typescript": "5.9.3"
   },
   "scripts": {
     "jive:cicd:get-config": "jive-organization cicd get-config",
     "jive:cicd:build": "bun run prepare:legacy && jive-organization cicd build",
-    "jive:cicd:audit": "bun run prepare:legacy && jive-organization cicd audit && bun test test/compute-cutover.test.ts test/compute-proof.test.ts test/proof-pool.test.ts test/review.test.ts test/activity.test.ts test/skill-refinement-cutover.test.ts test/contents-cutover.test.ts test/passkeys.test.ts test/cli-v2.test.ts test/npm-trust.test.ts test/source-head.test.ts test/release-readback.test.ts test/pending-input.test.ts test/guarded-registration.test.ts && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh",
+    "jive:cicd:audit": "bun run prepare:legacy && jive-library cicd audit && jive-organization cicd audit && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh",
     "jive:cicd:deploy:plan": "jive-organization cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-organization cicd upload-artifacts",
     "jive:cicd:deploy": "bash ci/compute-dispatch.sh",
     "typecheck": "bun run prepare:legacy && tsc --noEmit -p tsconfig.json",
-    "test": "bun run prepare:legacy && bun test test",
+    "test": "bun run prepare:legacy && bun test && bun test ./test/deploy.local.ts",
     "prepare:legacy": "bun install --cwd ci/legacy --frozen-lockfile --ignore-scripts && bun ci/prepare-legacy.ts"
   },
   "jive": {
