@@ -1,6 +1,6 @@
 import { componentsGeneric } from "convex/server";
 import { Option } from "effect";
-import { dependencyFunctions } from "jive-abstract-organization/app/index.js";
+import { DEPENDENCY_DEFAULTS, dependencyFunctions } from "jive-abstract-organization/app/index.js";
 import manifest from "../../package.json";
 import { connectors, organization } from "./installed";
 import { repositoryAccounts } from "./repositoryAccounts";
@@ -13,14 +13,15 @@ import { findSourceHead } from "./sourceHead";
  */
 export const { add, additions, recordAddition, bindLockRun, readLockRun, clearLockRun, acceptLockResult, proveLockPreparation, installAvailability } =
   dependencyFunctions({
+    ...DEPENDENCY_DEFAULTS,
     organization,
     connectors,
     components: componentsGeneric(),
     dependencies: manifest.dependencies,
     module: "dependencies",
-    repositoryAccounts,
+    maybeRepositoryAccounts: Option.some(repositoryAccounts),
     checkWriteAccess: true,
     trackedLockAdd: true,
-    sourceHead: (repository) => findSourceHead(repository).then(Option.getOrNull),
-    installBlocked: "Lockfile preparation is disabled for this organization.",
+    maybeSourceHead: Option.some(findSourceHead),
+    maybeInstallBlocked: Option.some("Lockfile preparation is disabled for this organization."),
   });
