@@ -1,7 +1,7 @@
 import { computeLauncherTables } from "@jive-sh/workflow-platform"
 import { defineSchema, defineTable } from "convex/server"
 import { v } from "convex/values"
-import { commentTables, dependencyTables, keyTables, pipelineArchiveTables, pipelinePublicationTables, proposalTables, repositoryAccountTables, resourceTables, spendingLimitTables, workerTables, workflowAdmissionTables } from "jive-abstract-organization/app/index.js"
+import { commentTables, connectorCliTables, dependencyTables, keyTables, pipelineArchiveTables, pipelinePublicationTables, proposalTables, repositoryAccountTables, resourceTables, spendingLimitTables, workerTables, workflowAdmissionTables } from "jive-abstract-organization/app/index.js"
 import { npmTrustPrivateTargets } from "./npmTrustSchema"
 
 // A zero-count replay must not erase how much changed in the original transaction.
@@ -44,5 +44,5 @@ const computeProofs = defineTable({
   verified: v.optional(v.boolean()), disabledAt: v.optional(v.number()), cleanedAt: v.optional(v.number()),
 }).index("by_allocation", ["allocationAttempted"])
 
-/** Connections, workflow resources, worker records, compute machines, organization keys, proposals, comments, and workflow controls. */
-export default defineSchema({ ...repositoryAccountTables, ...resourceTables, ...dependencyTables, ...pipelineArchiveTables, ...pipelinePublicationTables, npmTrustPrivateTargets, ...workerTables, ...computeLauncherTables, computeMigrations, computeProofs, ...proposalTables, ...commentTables, ...spendingLimitTables, ...workflowAdmissionTables, ...keyTables })
+/** Connections, CLI v2 connector aliases/defaults/bindings, workflow resources, worker records, compute machines, organization keys, proposals, comments, and workflow controls. */
+export default defineSchema({ ...repositoryAccountTables, ...resourceTables, ...connectorCliTables, ...dependencyTables, ...pipelineArchiveTables, ...pipelinePublicationTables, npmTrustPrivateTargets, ...workerTables, ...computeLauncherTables, computeMigrations, computeProofs, ...proposalTables, ...commentTables, ...spendingLimitTables, ...workflowAdmissionTables, ...keyTables })

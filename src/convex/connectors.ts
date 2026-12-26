@@ -9,7 +9,9 @@ import { repositoryAccounts } from "./repositoryAccounts"
  * public, for a job the CI gate lets in (`auth.config.ts`) or a person Jive signed a token for, and each connector
  * checks the caller's grant before it acts; `caller` says who the server takes the caller for, which the deploy checks
  * with its own job's token. `groups`, `request`, `startSignIn`, `pollSignIn`, `disconnect` and `markPasskeyVerified`
- * are the app's Connectors flow, for the organization's people.
+ * are the app's Connectors flow, for the organization's people. `discover`, `connect`, `pollConnect`, `disconnect`,
+ * `on`, `setProviderDefault`, `clearProviderDefault`, `setBinding` and `removeBinding` (plus the internal `_cliState`
+ * and alias/pending helpers) back the generic CLI v2 `jive org jive-sh connector list|connect|disconnect|on` surface.
  *
  * npm remains connected on this deployment between deploys. Its repository pins and grants authorize npm publishing,
  * and `configurePasskeySigners` wires `keys:signPasskeyInternal` into `packageRegistryNpm` on deploy.
@@ -29,6 +31,20 @@ export const {
   pollSignIn,
   disconnect,
   markPasskeyVerified,
+  discover,
+  connect,
+  pollConnect,
+  on,
+  setProviderDefault,
+  clearProviderDefault,
+  setBinding,
+  removeBinding,
+  _cliState,
+  _recordConnectionAlias,
+  _deleteConnectionAlias,
+  _recordPendingConnect,
+  _readPendingConnect,
+  _clearPendingConnect,
 } = connectorFunctions({
   organization,
   installed: connectors,

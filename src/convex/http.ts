@@ -12,6 +12,7 @@ const http = httpRouter()
 http.route({ path: compute.workerReportPath, method: "POST", handler: compute.workerReport })
 const api = connectorFunctions({ organization, installed: connectors, components: componentsGeneric(), repositoryAccounts,
   npmProvisionOnUnprotectedRef: manifest.jive.organization.npmProvisionOnUnprotectedRef })
+// Deploy-only CI routes (pipelineJobOf) plus CLI v2 `/ci/connectors/discover` and `/ci/connectors/on` (pipelineJobOf or narrow pipelineCiJobOf).
 installCiHttp(http, { organization, installed: connectors, observeJob: repositoryAccounts.observeJob, operations: { ...api.ci, ...compute.ci, ...pages.ci }, lockPreparation: lockCallback("dependencies") })
 http.route({ path: PAGES_UPLOAD_PATH, method: "POST", handler: pages.upload })
 // The compute workers: the key their tokens are checked with, and their runs' files.

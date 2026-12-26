@@ -64,8 +64,11 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     await expect(newClient().action(makeFunctionReference<"action">("workers:resourceCall"), { run: "x", resource: "source", module: "repositories", function: "get" })).rejects.toThrow("WorkerRefused")
     for (const path of ["proposals:put", "proposals:remove"])
       await expect(newClient().mutation(makeFunctionReference<"mutation">(path), {})).rejects.toThrow("Could not find public function")
-    for (const path of ["connectors:connections", "connectors:serverEnvironment", "connectors:configurePasskeySigners", "pipelineSites:archiveSize", "keys:initialize", "keys:lookupPasskeyInternal", "keys:signPasskeyInternal", "keys:signSshInternal", "keys:_keyState", "keys:_storePasskeyKey", "keys:_storePasskeyCredential", "keys:_passkeyForSigning", "keys:_storeSshKey", "keys:_sshForSigning"]) {
+    for (const path of ["connectors:connections", "connectors:serverEnvironment", "connectors:configurePasskeySigners", "connectors:_cliState", "connectors:_readPendingConnect", "pipelineSites:archiveSize", "keys:initialize", "keys:lookupPasskeyInternal", "keys:signPasskeyInternal", "keys:signSshInternal", "keys:_keyState", "keys:_storePasskeyKey", "keys:_storePasskeyCredential", "keys:_passkeyForSigning", "keys:_storeSshKey", "keys:_sshForSigning"]) {
       await expect(newClient().query(makeFunctionReference<"query">(path), {})).rejects.toThrow("Could not find public function")
+    }
+    for (const path of ["connectors:_recordConnectionAlias", "connectors:_deleteConnectionAlias", "connectors:_recordPendingConnect", "connectors:_clearPendingConnect"]) {
+      await expect(newClient().mutation(makeFunctionReference<"mutation">(path), {})).rejects.toThrow("Could not find public function")
     }
     for (const path of ["connectors:connectFromVariable", "connectors:sealForImport", "connectors:configurePasskeySigners", "keys:initialize", "keys:signPasskeyInternal", "keys:signSshInternal"]) {
       await expect(newClient().action(makeFunctionReference<"action">(path), {})).rejects.toThrow("Could not find public function")
@@ -79,7 +82,16 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     expect(await newClient().mutation(makeFunctionReference<"mutation">("pipelineSites:archiveUploadUrl"), {})).toMatchObject({ status: "refused" })
     // The CI gate's functions are public, and answer a caller with no token only that it may not.
     expect(await newClient().query(makeFunctionReference<"query">("connectors:caller"), {})).toMatchObject({ status: "refused" })
+    expect(await newClient().query(makeFunctionReference<"query">("connectors:discover"), {})).toMatchObject({ status: "refused" })
     expect(await newClient().action(makeFunctionReference<"action">("connectors:call"), { connection: "x:1", module: "repositories", function: "get" })).toMatchObject({ status: "refused" })
+    expect(await newClient().action(makeFunctionReference<"action">("connectors:connect"), { connector: "github" })).toMatchObject({ status: "refused" })
+    expect(await newClient().action(makeFunctionReference<"action">("connectors:pollConnect"), { connector: "github", requestId: "req-1" })).toMatchObject({ status: "refused" })
+    expect(await newClient().action(makeFunctionReference<"action">("connectors:disconnect"), { connection: "github.default" })).toMatchObject({ status: "refused" })
+    expect(await newClient().action(makeFunctionReference<"action">("connectors:on"), { provider: "observability", resource: "metric", action: "list" })).toMatchObject({ status: "refused" })
+    expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:setProviderDefault"), { provider: "observability", connection: "maple.default" })).toMatchObject({ status: "refused" })
+    expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:clearProviderDefault"), { provider: "observability" })).toMatchObject({ status: "refused" })
+    expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:setBinding"), { scopeKind: "repository", scopeId: "42", provider: "observability", connection: "maple.default" })).toMatchObject({ status: "refused" })
+    expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:removeBinding"), { scopeKind: "repository", scopeId: "42", provider: "observability" })).toMatchObject({ status: "refused" })
     expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:markPasskeyVerified"), { connectionId: "packageRegistryNpm:1" })).toMatchObject({ status: "refused" })
     expect(await Bun.file(new URL("../.env.local", import.meta.url)).text()).toBe(envBefore)
   })

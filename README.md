@@ -97,7 +97,14 @@ or the organization runs it (self-hosted), as the organization chose when it was
   0.4.0 until the organization binds the classifier required by later versions.
 - `connectors.ts` holds the organization's connection inventory (`connectors:connections`) and the functions a job of
   one of jive-sh's repositories, or a person Jive signed a token for, calls on its connectors (`connectors:call`,
-  `connectors:issue`, an owner's `connectors:allow`). `connectors:groups` returns v1 `passkeySetup` status on connected
+  `connectors:issue`, an owner's `connectors:allow`). It also exports the generic CLI v2 connector surface introduced in
+  `jive-abstract-organization` 0.34.0 (`connectors:discover`, `connectors:connect`, `connectors:pollConnect`,
+  `connectors:disconnect`, `connectors:on`, `connectors:setProviderDefault`, `connectors:clearProviderDefault`,
+  `connectors:setBinding`, and `connectors:removeBinding`, backed by `connectorCliTables` in `schema.ts`), with
+  `installCiHttp` in `http.ts` exposing `/ci/connectors/discover` and `/ci/connectors/on` to deploy jobs
+  (`pipelineJobOf`, holder `repository:<repoId>`) and narrow shared-pipeline CI jobs (`pipelineCiJobOf`, holder
+  `ci-job:<repoId>`), while keeping connect/disconnect/default/binding mutations owner-only and deploy-only CI routes
+  gated by `pipelineJobOf`. `connectors:groups` returns v1 `passkeySetup` status on connected
   npm accounts (`tfaSetupUrl`, `signerConfigured`, `verified`, `verifiedAt`), and an owner marks an npm connection's
   passkey verified through `connectors:markPasskeyVerified` (which currently verifies the organization server holds a
   passkey for `www.npmjs.com`; live provider-side verification of the organization's `credentialId` is tracked in
