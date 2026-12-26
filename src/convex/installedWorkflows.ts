@@ -1,16 +1,24 @@
-import type { Workflow } from "@jive-sh/workflow-platform"
-import { Option } from "effect"
-import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows"
-import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows"
-import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering"
-import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows"
-import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
-import manifest from "../../package.json"
+import type { Workflow } from "@jive-sh/workflow-platform";
+import { Option } from "effect";
+import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
+import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
+import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
+import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
+import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
+import manifest from "../../package.json";
 
-function fromInstalledPackage<Definition extends Pick<Workflow.WorkflowDefinition, "package">>(definition: Definition, name: keyof typeof manifest.dependencies, repository: string) {
+function fromInstalledPackage<Definition extends Pick<Workflow.WorkflowDefinition, "package">>(
+  definition: Definition,
+  name: keyof typeof manifest.dependencies,
+  repository: string,
+) {
   // The installed package pins identify older definitions built before provenance was emitted: those have no `package` at all.
-  return { ...definition, package: Option.orElse(Option.flatten(Option.fromNullishOr(definition.package)), () =>
-    Option.some({ name, version: manifest.dependencies[name], repository })) }
+  return {
+    ...definition,
+    package: Option.orElse(Option.flatten(Option.fromNullishOr(definition.package)), () =>
+      Option.some({ name, version: manifest.dependencies[name], repository }),
+    ),
+  };
 }
 
 /**
@@ -31,6 +39,14 @@ export const workflows = [
     ...fromInstalledPackage(skillRefinement, "jive-agentic-workflow-skill-refinement", "https://github.com/jive-sh/jive-agentic-workflow-skill-refinement"),
     review: { step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" },
   },
-  fromInstalledPackage(commandDocMaintenance, "jive-agentic-workflow-command-doc-maintenance", "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance"),
-  fromInstalledPackage(commandDocMaintenanceHourly, "jive-agentic-workflow-command-doc-maintenance", "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance"),
-]
+  fromInstalledPackage(
+    commandDocMaintenance,
+    "jive-agentic-workflow-command-doc-maintenance",
+    "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance",
+  ),
+  fromInstalledPackage(
+    commandDocMaintenanceHourly,
+    "jive-agentic-workflow-command-doc-maintenance",
+    "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance",
+  ),
+];

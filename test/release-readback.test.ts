@@ -1,28 +1,36 @@
-import { expect, test } from "bun:test"
-import { convexTest } from "convex-test"
-import { makeFunctionReference, internalMutationGeneric } from "convex/server"
-import * as computeLauncher from "../src/convex/computeLauncher"
-import schema from "../src/convex/schema"
+import { expect, test } from "bun:test";
+import { convexTest } from "convex-test";
+import { makeFunctionReference, internalMutationGeneric } from "convex/server";
+import * as computeLauncher from "../src/convex/computeLauncher";
+import schema from "../src/convex/schema";
 
 /** What the deploy's readback says of the compute launcher, which decides whether a release is taken as active. */
 
-const readback = makeFunctionReference<"query">("computeLauncher:releaseReadback")
-const wake = makeFunctionReference<"mutation", { generation: string }>("computeLauncher:wake")
-const other = makeFunctionReference<"mutation", { generation: string }>("elsewhere:wake")
+const readback = makeFunctionReference<"query">("computeLauncher:releaseReadback");
+const wake = makeFunctionReference<"mutation", { generation: string }>("computeLauncher:wake");
+const other = makeFunctionReference<"mutation", { generation: string }>("elsewhere:wake");
 const NOTHING = {
-  active: false, scheduled: false, preparations: 0, migratedGrants: 0, migratedSelections: 0, legacyBindings: 0, workerBindings: 0, filesystemBindings: 0,
-}
-const fixture = () => convexTest(schema, {
-  "./app/_generated/api.ts": async () => ({}),
-  "./app/computeLauncher.ts": async () => computeLauncher,
-  "./app/elsewhere.ts": async () => ({ wake: internalMutationGeneric({ handler: async () => {} }) }),
-})
-const preparation = { organization: "jive-sh", mount: "computeDigitalOcean", active: true, workerScopedPool: "jive-compute-test" }
-const HOUR = 3_600_000
+  active: false,
+  scheduled: false,
+  preparations: 0,
+  migratedGrants: 0,
+  migratedSelections: 0,
+  legacyBindings: 0,
+  workerBindings: 0,
+  filesystemBindings: 0,
+};
+const fixture = () =>
+  convexTest(schema, {
+    "./app/_generated/api.ts": async () => ({}),
+    "./app/computeLauncher.ts": async () => computeLauncher,
+    "./app/elsewhere.ts": async () => ({ wake: internalMutationGeneric({ handler: async () => {} }) }),
+  });
+const preparation = { organization: "jive-sh", mount: "computeDigitalOcean", active: true, workerScopedPool: "jive-compute-test" };
+const HOUR = 3_600_000;
 
 test("nothing is active, scheduled or bound before the first preparation", async () => {
-  expect(await fixture().query(readback, {})).toEqual(NOTHING)
-})
+  expect(await fixture().query(readback, {})).toEqual(NOTHING);
+});
 
 test.each([
   { name: "this organization's active one", changed: {}, active: true },
@@ -31,36 +39,43 @@ test.each([
   { name: "one on another mount", changed: { mount: "compute" }, active: false },
   { name: "one for another pool", changed: { workerScopedPool: "other" }, active: false },
 ])("a preparation counts as active: $name", async ({ changed, active }) => {
-  const t = fixture()
-  await t.run((ctx) => ctx.db.insert("computePreparation", { ...preparation, ...changed }))
-  expect(await t.query(readback, {})).toEqual({ ...NOTHING, active })
-})
+  const t = fixture();
+  await t.run((ctx) => ctx.db.insert("computePreparation", { ...preparation, ...changed }));
+  expect(await t.query(readback, {})).toEqual({ ...NOTHING, active });
+});
 
 test("a wake counts while it waits, and only the launcher's own", async () => {
-  const t = fixture()
+  const t = fixture();
   await t.run(async (ctx) => {
-    const job = await ctx.scheduler.runAfter(HOUR, wake, { generation: "one" })
-    await ctx.db.insert("computeSchedules", { module: "computeLauncher", job, generation: "one" })
-  })
-  expect(await t.query(readback, {})).toEqual({ ...NOTHING, scheduled: true })
-  const schedule = await t.run((ctx) => ctx.db.query("computeSchedules").collect())
+    const job = await ctx.scheduler.runAfter(HOUR, wake, { generation: "one" });
+    await ctx.db.insert("computeSchedules", { module: "computeLauncher", job, generation: "one" });
+  });
+  expect(await t.query(readback, {})).toEqual({ ...NOTHING, scheduled: true });
+  const schedule = await t.run((ctx) => ctx.db.query("computeSchedules").collect());
   for (const { _id, job } of schedule) {
-    await t.run((ctx) => ctx.scheduler.cancel(job))
-    expect(await t.query(readback, {})).toEqual(NOTHING)
-    await t.run(async (ctx) => ctx.db.patch(_id, { job: await ctx.scheduler.runAfter(HOUR, other, { generation: "one" }) }))
-    expect(await t.query(readback, {})).toEqual(NOTHING)
-    await t.run((ctx) => ctx.db.patch(_id, { module: "another" }))
-    expect(await t.query(readback, {})).toEqual(NOTHING)
+    await t.run((ctx) => ctx.scheduler.cancel(job));
+    expect(await t.query(readback, {})).toEqual(NOTHING);
+    await t.run(async (ctx) => ctx.db.patch(_id, { job: await ctx.scheduler.runAfter(HOUR, other, { generation: "one" }) }));
+    expect(await t.query(readback, {})).toEqual(NOTHING);
+    await t.run((ctx) => ctx.db.patch(_id, { module: "another" }));
+    expect(await t.query(readback, {})).toEqual(NOTHING);
   }
-  expect(schedule).toHaveLength(1)
-})
+  expect(schedule).toHaveLength(1);
+});
 
 test("migrations are summed and bindings counted by what they are", async () => {
-  const t = fixture()
-  const pool = { workflow: "computeCheck", resource: "machines", provider: "compute", type: "worker", connection: "computeDigitalOcean:one", instance: "jive-compute-test" }
+  const t = fixture();
+  const pool = {
+    workflow: "computeCheck",
+    resource: "machines",
+    provider: "compute",
+    type: "worker",
+    connection: "computeDigitalOcean:one",
+    instance: "jive-compute-test",
+  };
   await t.run(async (ctx) => {
-    await ctx.db.insert("computeMigrations", { grants: 2, resources: 1 })
-    await ctx.db.insert("computeMigrations", { grants: 0, resources: 3 })
+    await ctx.db.insert("computeMigrations", { grants: 2, resources: 1 });
+    await ctx.db.insert("computeMigrations", { grants: 0, resources: 3 });
     for (const binding of [
       pool,
       { ...pool, instance: "other" },
@@ -72,9 +87,16 @@ test("migrations are summed and bindings counted by what they are", async () => 
       { ...pool, resource: "inputs", type: "filesystem", instance: "jive-compute-test/a" },
       { ...pool, resource: "old", type: "volume", instance: "jive-compute-test/b" },
       { ...pool, resource: "old", type: "volume", workflow: "computeMountCheck", connection: "another:one", instance: "jive-compute-test/c" },
-    ]) await ctx.db.insert("resourceBindings", binding)
-  })
+    ])
+      await ctx.db.insert("resourceBindings", binding);
+  });
   expect(await t.query(readback, {})).toEqual({
-    ...NOTHING, preparations: 2, migratedGrants: 2, migratedSelections: 4, legacyBindings: 1, workerBindings: 1, filesystemBindings: 1,
-  })
-})
+    ...NOTHING,
+    preparations: 2,
+    migratedGrants: 2,
+    migratedSelections: 4,
+    legacyBindings: 1,
+    workerBindings: 1,
+    filesystemBindings: 1,
+  });
+});

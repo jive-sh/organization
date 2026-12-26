@@ -1,8 +1,8 @@
-import { workflowCommentFunctions } from "jive-abstract-organization/app/index.js"
-import { organization } from "./organization"
-import { internalReference } from "./references"
+import { workflowCommentFunctions } from "jive-abstract-organization/app/index.js";
+import { organization } from "./organization";
+import { internalReference } from "./references";
 
-const encode = encodeURIComponent
+const encode = encodeURIComponent;
 
 /**
  * The comments people leave on the elements of the organization's workflow diagrams in the Jive app. Each comment, and
@@ -15,4 +15,4 @@ export const comments = workflowCommentFunctions({
   answeredBy: "commentAnswering",
   linkOf: ({ organization, workflow, version, element, comment }) =>
     `https://jive.sh/organizations?name=${encode(organization)}&tab=workflows&workflow=${encode(workflow)}&version=${encode(version.kind === "current" ? "current" : version.ref)}&element=${encode(element)}&comment=${encode(comment)}`,
-})
+});

@@ -1,8 +1,8 @@
-import { componentsGeneric } from "convex/server"
-import { Option } from "effect"
-import { CONNECTOR_DEFAULTS, connectorFunctions } from "jive-abstract-organization/app/index.js"
-import { connectors, organization } from "./installed"
-import { repositoryAccounts } from "./repositoryAccounts"
+import { componentsGeneric } from "convex/server";
+import { Option } from "effect";
+import { CONNECTOR_DEFAULTS, connectorFunctions } from "jive-abstract-organization/app/index.js";
+import { connectors, organization } from "./installed";
+import { repositoryAccounts } from "./repositoryAccounts";
 
 /**
  * The functions over the organization's connectors. `connections` (the organization's own inventory),
@@ -60,4 +60,4 @@ export const {
   installed: connectors,
   maybeRepositoryAccounts: Option.some(repositoryAccounts),
   components: componentsGeneric(),
-})
+});

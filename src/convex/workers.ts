@@ -1,8 +1,8 @@
-import { computeScope } from "./computeScope"
-import { workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js"
-import { comments } from "./comments"
-import { organization, workerModelResources } from "./installed"
-import { internalReference } from "./references"
+import { computeScope } from "./computeScope";
+import { workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js";
+import { comments } from "./comments";
+import { organization, workerModelResources } from "./installed";
+import { internalReference } from "./references";
 
 /**
  * What the organization's workers may call: today the compute workers the platform starts (`computeLauncher.ts`), each
@@ -33,9 +33,10 @@ export const access: WorkerAccessInput = {
     task: internalReference<"query">("workflows:task"),
     callResource: internalReference<"action">("computeProof:callResource"),
   },
-}
+};
 
-export const { take, complete, fail, heartbeat, findTasks, budgets, resourceCall, runAllowed, fileAllowed, recordFile, recordFeedback, forgetFile } = workerFunctions(access)
+export const { take, complete, fail, heartbeat, findTasks, budgets, resourceCall, runAllowed, fileAllowed, recordFile, recordFeedback, forgetFile } =
+  workerFunctions(access);
 
 /** The comment calls of `WorkflowComments`, for the runs of `commentAnswering` whose step lists it. */
-export const { commentGet, commentReact, commentReply, commentEdit } = comments
+export const { commentGet, commentReact, commentReply, commentEdit } = comments;
