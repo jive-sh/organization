@@ -95,21 +95,32 @@ or the organization runs it (self-hosted), as the organization chose when it was
   one of jive-sh's repositories, or a person Jive signed a token for, calls on its connectors (`connectors:call`,
   `connectors:issue`, an owner's `connectors:allow`). `connectors:groups` returns v1 `passkeySetup` status on connected
   npm accounts (`tfaSetupUrl`, `signerConfigured`, `verified`, `verifiedAt`), and an owner marks an npm connection's
-  passkey verified through `connectors:markPasskeyVerified`. `compute.ts` runs DigitalOcean workers and filesystems
-  (`compute:run`, `get`, `remove`, `createFilesystem`, `removeFilesystem`, an owner's `allow`), and `http.ts` takes
-  each worker's report at `/connectors/compute/digitalocean/worker-report`. Existing member actions
+  passkey verified through `connectors:markPasskeyVerified` (which currently verifies the organization server holds a
+  passkey for `www.npmjs.com`; live provider-side verification of the organization's `credentialId` is tracked in
+  [jive-sh/jive-connector-npm#5](https://github.com/jive-sh/jive-connector-npm/issues/5)). `compute.ts` runs DigitalOcean
+  workers and filesystems (`compute:run`, `get`, `remove`, `createFilesystem`, `removeFilesystem`, an owner's `allow`),
+  and `http.ts` takes each worker's report at `/connectors/compute/digitalocean/worker-report`. Existing member actions
   `compute:createVolume` and `compute:removeVolume` and their CI aliases retain the same caller checks. Workflows get
   only their declared bindings.
 - `keys.ts` exports the organization's passkey (P-256) and SSH (Ed25519) key storage and signing APIs
-  (`keyFunctions({ organization })`, backed by `keyTables` in `schema.ts`, `jive-abstract-organization` 0.33.0). Private
-  keys stay sealed under `CONNECTION_KEY` and never leave this Convex deployment. On deploy, `keys:initialize`
-  idempotently generates the organization's P-256 passkey root key and Ed25519 SSH key if missing without rotating
-  existing keys, and `connectors:configurePasskeySigners` registers an internal Convex `FunctionHandle` for
+  (`keyFunctions({ organization })`, backed by `keyTables` in `schema.ts`, introduced in `jive-abstract-organization`
+  0.33.0). Private keys stay sealed under `CONNECTION_KEY` and never leave this Convex deployment; central-server
+  organization passkey APIs (`signingPasskey`, `accountKeys.orgKeychain`, and `POST /org-passkey/npm`) have been
+  retired ([jive-sh/server#7](https://github.com/jive-sh/server/pull/7)). On deploy, `keys:initialize` idempotently
+  generates the organization's P-256 passkey root key and Ed25519 SSH key if missing without rotating existing keys,
+  and `connectors:configurePasskeySigners` registers an internal Convex `FunctionHandle` for
   `keys:signPasskeyInternal` on `packageRegistryNpm` (`jive-connector-npm` 0.3.0) so npm passkey assertions sign
-  in-process with no HTTP loopback.
+  in-process with no HTTP loopback. For v1 connector passkey registration, owners use validated deep links, concise
+  setup instructions, and the Jive app as a native OS Passkey Provider (Android 14+ `CredentialProviderService`, iOS
+  17+ and macOS 14+ `ASCredentialProviderViewController`), gated in Jive app `0.11.0+` by a live OS provider check
+  (blocking Step 1 Settings button) and `passkeyProviderEnabled` session readiness on `@jive-sh/server`—replacing
+  browser extension page-flow automation
+  ([jive-sh/jive-abstract-connector#3](https://github.com/jive-sh/jive-abstract-connector/issues/3),
+  [jive-sh/extension#1](https://github.com/jive-sh/extension/issues/1)) and embedded WebViews.
 - `npmTrust.ts` provides read-only npm trusted-publisher status (`npmTrust:list`, `npmTrust:eligible`) and deploy-time
-  audited grant enrolment (`npmTrust:syncApprovedGrants`). The retired manual approval-session polling actions and
-  single-package first-release pilot have been removed.
+  audited grant enrolment (`npmTrust:syncApprovedGrants`). The retired manual approval-session polling actions,
+  single-package first-release pilot, and manual "Approve on npm" / 5-minute 2FA skip UI
+  ([jive-sh/app#13](https://github.com/jive-sh/app/pull/13)) have been removed.
 - The workflow platform starts workers through the existing `computeDigitalOcean` connector. On activation,
   the platform schedules `computeLauncher:wake` once per minute. Each wake starts a launch turn and schedules the next wake. The app supplies the installed workflows, bindings and
   token issuer. The platform records each launch in `computeLaunches`, counts live workers against the workflow’s limits,
