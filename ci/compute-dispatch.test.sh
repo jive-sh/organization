@@ -68,13 +68,18 @@ done
   trap - EXIT
   mkdir -p "$work/repo/ci"
   cp package.json "$work/repo/"
-  for dir in node_modules/{jive-connector-digitalocean,jive-abstract-resource-provider-compute}; do
-    mkdir -p "$work/repo/$dir/node_modules/jive-abstract-connector"
+  for dir in node_modules/{jive-connector-digitalocean,jive-resource-provider-compute}; do
+    mkdir -p "$work/repo/$dir"
     cp "$dir/package.json" "$work/repo/$dir/"
-    connector=$dir/node_modules/jive-abstract-connector
-    [[ -d $connector ]] || connector=node_modules/jive-abstract-connector
-    cp "$connector/package.json" "$work/repo/$dir/node_modules/jive-abstract-connector/"
   done
+  connector=node_modules/jive-connector-digitalocean/node_modules/jive-abstract-connector
+  [[ -d $connector ]] || connector=node_modules/jive-abstract-connector
+  mkdir -p "$work/repo/node_modules/jive-connector-digitalocean/node_modules/jive-abstract-connector"
+  cp "$connector/package.json" "$work/repo/node_modules/jive-connector-digitalocean/node_modules/jive-abstract-connector/"
+  provider=node_modules/jive-resource-provider-compute/node_modules/jive-abstract-resource-provider
+  [[ -d $provider ]] || provider=node_modules/jive-abstract-resource-provider
+  mkdir -p "$work/repo/node_modules/jive-resource-provider-compute/node_modules/jive-abstract-resource-provider"
+  cp "$provider/package.json" "$work/repo/node_modules/jive-resource-provider-compute/node_modules/jive-abstract-resource-provider/"
   cd "$work/repo"
   stopped "$paid"
   stopped "$(jq -c '.inputs.compute_mode="proof-reserved"' <<<"$paid")"

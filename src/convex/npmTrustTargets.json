@@ -99,92 +99,11 @@
     "environment": "latest"
   },
   {
-    "packageName": "jive-abstract-resource-provider-backend-host",
-    "repositoryId": "1479062587",
+    "packageName": "jive-abstract-resource-provider",
+    "repositoryId": "1512074453",
     "repository": {
       "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-backend-host"
-    },
-    "environment": "latest"
-  },
-  {
-    "packageName": "jive-abstract-resource-provider-classifier",
-    "repositoryId": "1489094115",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-classifier"
-    },
-    "environment": "latest"
-  },
-  {
-    "packageName": "jive-abstract-resource-provider-compute",
-    "repositoryId": "1480344734",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-compute"
-    },
-    "environment": "latest"
-  },
-  {
-    "packageName": "jive-abstract-resource-provider-domain-host",
-    "repositoryId": "1479062788",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-domain-host"
-    },
-    "environment": "latest"
-  },
-  {
-    "packageName": "jive-abstract-resource-provider-git-host",
-    "repositoryId": "1479062394",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-git-host"
-    },
-    "environment": "latest"
-  },
-  {
-    "packageName": "jive-abstract-resource-provider-object-store",
-    "repositoryId": "1489095079",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-object-store"
-    },
-    "environment": "latest"
-  },
-  {
-    "packageName": "jive-abstract-resource-provider-package-registry",
-    "repositoryId": "1434497125",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-package-registry"
-    },
-    "environment": "latest"
-  },
-  {
-    "packageName": "jive-abstract-resource-provider-skill-files",
-    "repositoryId": "1489094822",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-skill-files"
-    },
-    "environment": "latest"
-  },
-  {
-    "packageName": "jive-abstract-resource-provider-static-site-host",
-    "repositoryId": "1479062476",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-static-site-host"
-    },
-    "environment": "latest"
-  },
-  {
-    "packageName": "jive-abstract-resource-provider-task-board",
-    "repositoryId": "1479062689",
-    "repository": {
-      "owner": "jive-sh",
-      "name": "jive-abstract-resource-provider-task-board"
+      "name": "jive-abstract-resource-provider"
     },
     "environment": "latest"
   },
@@ -270,6 +189,15 @@
     "environment": "latest"
   },
   {
+    "packageName": "jive-connector-maple",
+    "repositoryId": "1512117582",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-connector-maple"
+    },
+    "environment": "latest"
+  },
+  {
     "packageName": "jive-connector-npm",
     "repositoryId": "1434516430",
     "repository": {
@@ -293,6 +221,105 @@
     "repository": {
       "owner": "jive-sh",
       "name": "jive-connector-typesafe"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-backend-host",
+    "repositoryId": "1479062587",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-backend-host"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-classifier",
+    "repositoryId": "1489094115",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-classifier"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-compute",
+    "repositoryId": "1480344734",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-compute"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-domain-host",
+    "repositoryId": "1479062788",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-domain-host"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-git-host",
+    "repositoryId": "1479062394",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-git-host"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-object-store",
+    "repositoryId": "1489095079",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-object-store"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-observability",
+    "repositoryId": "1512097150",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-observability"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-package-registry",
+    "repositoryId": "1434497125",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-package-registry"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-skill-files",
+    "repositoryId": "1489094822",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-skill-files"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-static-site-host",
+    "repositoryId": "1479062476",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-static-site-host"
+    },
+    "environment": "latest"
+  },
+  {
+    "packageName": "jive-resource-provider-task-board",
+    "repositoryId": "1479062689",
+    "repository": {
+      "owner": "jive-sh",
+      "name": "jive-resource-provider-task-board"
     },
     "environment": "latest"
   }
