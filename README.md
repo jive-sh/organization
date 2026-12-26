@@ -139,10 +139,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
   signed for that worker and its workflow. The organization keeps the signing key in `WORKER_SIGNING_KEY`,
   publishes the public key at `/.well-known/organization-worker-jwks.json` and stores run files at `/worker/files`.
   A step that lists a declared resource reaches it with `workers:resourceCall`, which runs one function of the connector the resource is
-  bound to, as the step's workflow, through `workflows:callResource` (jive-abstract-organization 0.14.0). `pipelineSites.ts` handles the signed shared deploy job’s
-  upload, publish and readback routes. A repository on `main` publishes only its own site through its selected
-  `github` connection. The route authorizes a separate exact Pages grant, and tracks the archive and published
-  revision against the verified GitHub owner, repository and connection.
+  bound to, as the step's workflow, through `workflows:callResource` (jive-abstract-organization 0.14.0).
 - `auth.config.ts` is the CI gate: it trusts GitHub Actions ID tokens for `jive-organization:jive-sh` and Jive's tokens
   for the same audience, and the abstract lets in only a deploy job of Jive's shared pipeline on `main` of a repository
   of jive-sh's GitHub owner, after a push or a manual run. Convex evaluates it within one second when the app is pushed,

@@ -1,8 +1,7 @@
 import { componentsGeneric, httpRouter, makeFunctionReference } from "convex/server"
-import { computeFunctions, connectorFunctions, installCiHttp, lockCallback, managedWorkerTokenHttp, ORGANIZATION_WORKER_JWKS_PATH, organizationWorkerJwks, PAGES_UPLOAD_PATH, workerHttp } from "jive-abstract-organization/app/index.js"
+import { computeFunctions, connectorFunctions, installCiHttp, lockCallback, managedWorkerTokenHttp, ORGANIZATION_WORKER_JWKS_PATH, organizationWorkerJwks, workerHttp } from "jive-abstract-organization/app/index.js"
 import manifest from "../../package.json"
 import { connectors, organization } from "./installed"
-import { pages } from "./pipelineSites"
 import { repositoryAccounts } from "./repositoryAccounts"
 import { access } from "./workers"
 
@@ -13,8 +12,7 @@ http.route({ path: compute.workerReportPath, method: "POST", handler: compute.wo
 const api = connectorFunctions({ organization, installed: connectors, components: componentsGeneric(), repositoryAccounts,
   npmProvisionOnUnprotectedRef: manifest.jive.organization.npmProvisionOnUnprotectedRef })
 // Deploy-only CI routes (pipelineJobOf) plus CLI v2 `/ci/connectors/discover` and `/ci/connectors/on` (pipelineJobOf or narrow pipelineCiJobOf).
-installCiHttp(http, { organization, installed: connectors, observeJob: repositoryAccounts.observeJob, operations: { ...api.ci, ...compute.ci, ...pages.ci }, lockPreparation: lockCallback("dependencies") })
-http.route({ path: PAGES_UPLOAD_PATH, method: "POST", handler: pages.upload })
+installCiHttp(http, { organization, installed: connectors, observeJob: repositoryAccounts.observeJob, operations: { ...api.ci, ...compute.ci }, lockPreparation: lockCallback("dependencies") })
 // The compute workers: the key their tokens are checked with, and their runs' files.
 http.route({ path: ORGANIZATION_WORKER_JWKS_PATH, method: "GET", handler: organizationWorkerJwks })
 http.route({ path: "/worker/token", method: "POST", handler: managedWorkerTokenHttp({

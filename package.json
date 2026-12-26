@@ -3,7 +3,7 @@
   "license": "MIT",
   "name": "jive-sh-organization",
   "description": "The jive-sh organization: its Convex server, which installs its connectors and workflows, deployed to the organization's Convex server on Jive.",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -11,7 +11,7 @@
     "@jive-sh/workflow-platform": "4.3.0",
     "convex": "1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-organization": "0.43.0",
+    "jive-abstract-organization": "0.48.0",
     "jive-agentic-workflow-command-doc-maintenance": "0.4.0",
     "jive-agentic-workflow-comment-answering": "0.7.1",
     "jive-agentic-workflow-compute-check": "0.5.0",
@@ -19,10 +19,10 @@
     "jive-connector-cloudflare": "0.3.0",
     "jive-connector-convex": "0.4.0",
     "jive-connector-digitalocean": "0.5.0",
-    "jive-connector-github": "0.7.0",
+    "jive-connector-github": "0.9.0",
     "jive-connector-jira": "0.3.0",
     "jive-connector-maple": "0.2.0",
-    "jive-connector-npm": "0.5.0",
+    "jive-connector-npm": "0.6.0",
     "jive-resource-provider-compute": "0.2.1"
   },
   "devDependencies": {
