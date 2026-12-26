@@ -1,17 +1,11 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test"
+import { readdirSync } from "node:fs"
+import { dirname, resolve } from "node:path"
 import { convexTest } from "convex-test"
-import {
-  actionGeneric,
-  componentsGeneric,
-  defineSchema,
-  defineTable,
-  makeFunctionReference,
-  mutationGeneric,
-  queryGeneric,
-  type FunctionHandle,
-} from "convex/server"
+import { componentsGeneric, defineSchema, defineTable, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server"
 import { v } from "convex/values"
-import { NPM_PASSKEY_RP_ID, WORKER_ISSUER } from "jive-abstract-organization/app/index.js"
+import { WORKER_ISSUER } from "jive-abstract-organization/app/index.js"
+import { npmIdentity } from "jive-connector-npm"
 import * as connectors from "../src/convex/connectors"
 import * as keys from "../src/convex/keys"
 import * as npmTrust from "../src/convex/npmTrust"
@@ -40,14 +34,6 @@ const npmComponentSchema = defineSchema({
     organization: v.string(),
     accountId: v.string(),
     accountName: v.string(),
-  }).index("by_organization", ["organization"]),
-  passkeyReferences: defineTable({
-    organization: v.string(),
-    signerHandle: v.optional(v.string()),
-    passkeyId: v.optional(v.string()),
-    verifiedConnections: v.optional(
-      v.array(v.object({ connection: v.string(), passkeyId: v.string(), verifiedAt: v.number() })),
-    ),
   }).index("by_organization", ["organization"]),
 })
 
@@ -91,108 +77,6 @@ function npmComponentModules() {
         handler: async (ctx, args) => await ctx.db.insert("connections", args),
       }),
     }),
-    "./component/passkeyReference.ts": async () => ({
-      configureSigner: mutationGeneric({
-        args: {
-          organization: v.string(),
-          signerHandle: v.union(v.string(), v.null()),
-          passkeyId: v.optional(v.string()),
-        },
-        handler: async (ctx, { organization: org, signerHandle, passkeyId }) => {
-          const existing = await ctx.db
-            .query("passkeyReferences")
-            .withIndex("by_organization", (q) => q.eq("organization", org))
-            .unique()
-          if (existing === null) {
-            if (signerHandle === null && passkeyId === undefined) return null
-            await ctx.db.insert("passkeyReferences", {
-              organization: org,
-              ...(signerHandle === null ? {} : { signerHandle }),
-              ...(passkeyId === undefined ? {} : { passkeyId }),
-            })
-            return null
-          }
-          await ctx.db.patch(existing._id, {
-            signerHandle: signerHandle ?? undefined,
-            ...(passkeyId === undefined ? {} : { passkeyId }),
-          })
-          return null
-        },
-      }),
-      setupStatuses: queryGeneric({
-        args: { organization: v.string() },
-        handler: async (ctx, { organization: org }) => {
-          const connections = await ctx.db
-            .query("connections")
-            .withIndex("by_organization", (q) => q.eq("organization", org))
-            .collect()
-          const ref = await ctx.db
-            .query("passkeyReferences")
-            .withIndex("by_organization", (q) => q.eq("organization", org))
-            .unique()
-          return connections.map((conn) => {
-            const verified = (ref?.verifiedConnections as ReadonlyArray<{ connection: string; passkeyId: string; verifiedAt: number }> | undefined)?.find((entry) => entry.connection === conn._id)
-            return {
-              connection: conn._id,
-              account: conn.accountName,
-              rpId: NPM_PASSKEY_RP_ID,
-              tfaSetupUrl: `https://www.npmjs.com/settings/${encodeURIComponent(conn.accountName)}/tfa`,
-              instructions: `Add the ${org} organization passkey on npm's 2FA settings page.`,
-              signerConfigured: typeof ref?.signerHandle === "string" && ref.signerHandle.startsWith("function://"),
-              passkeyId: verified?.passkeyId ?? ref?.passkeyId ?? null,
-              verified: verified !== undefined,
-              verifiedAt: verified?.verifiedAt ?? null,
-            }
-          })
-        },
-      }),
-      markVerified: mutationGeneric({
-        args: { organization: v.string(), connection: v.string(), passkeyId: v.string() },
-        handler: async (ctx, { organization: org, connection, passkeyId }) => {
-          const id = ctx.db.normalizeId("connections", connection)
-          const conn = id === null ? null : await ctx.db.get(id)
-          if (conn === null || conn.organization !== org) {
-            return { status: "refused" as const, reason: "The npm connection does not exist for this organization." }
-          }
-          const verifiedAt = Date.now()
-          const existing = await ctx.db
-            .query("passkeyReferences")
-            .withIndex("by_organization", (q) => q.eq("organization", org))
-            .unique()
-          const verifiedConnections = [
-            ...((existing?.verifiedConnections as ReadonlyArray<{ connection: string; passkeyId: string; verifiedAt: number }> | undefined) ?? []).filter((entry) => entry.connection !== conn._id),
-            { connection: conn._id, passkeyId, verifiedAt },
-          ]
-          if (existing === null) {
-            await ctx.db.insert("passkeyReferences", { organization: org, passkeyId, verifiedConnections })
-          } else {
-            await ctx.db.patch(existing._id, { passkeyId, verifiedConnections })
-          }
-          return { status: "verified" as const, connection: conn._id, account: conn.accountName, passkeyId, verifiedAt }
-        },
-      }),
-      invokeSigner: actionGeneric({
-        args: { organization: v.string(), rpId: v.string(), signedBytes: v.bytes() },
-        handler: async (ctx, { organization: org, rpId, signedBytes }) => {
-          const handle = (await ctx.runQuery(
-            makeFunctionReference<"query">("passkeyReference:readSignerHandle"),
-            { organization: org },
-          )) as string | null
-          if (handle === null) throw new Error("No signer handle configured")
-          return await ctx.runAction(handle as FunctionHandle<"action">, { rpId, signedBytes })
-        },
-      }),
-      readSignerHandle: queryGeneric({
-        args: { organization: v.string() },
-        handler: async (ctx, { organization: org }) => {
-          const ref = await ctx.db
-            .query("passkeyReferences")
-            .withIndex("by_organization", (q) => q.eq("organization", org))
-            .unique()
-          return ref?.signerHandle ?? null
-        },
-      }),
-    }),
     "./component/trustData.ts": async () => ({
       targets: queryGeneric({
         args: { organization: v.string(), connection: v.string(), targets: v.any() },
@@ -206,19 +90,80 @@ function npmComponentModules() {
   }
 }
 
-function makeFixture() {
+/** jive-connector-npm's own component, as its package ships it. */
+async function realNpmComponent() {
+  const folder = resolve(dirname(Bun.resolveSync("jive-connector-npm/convex.config.js", import.meta.dir)))
+  const files = (readdirSync(folder, { recursive: true }) as Array<string>).filter((name) => name.endsWith(".js"))
+  return {
+    schema: (await import(resolve(folder, "schema.js"))).default,
+    modules: Object.fromEntries(files.map((name) => [`./component/${name}`, () => import(resolve(folder, name))])),
+  }
+}
+
+function makeFixture(npm: { readonly schema: any; readonly modules: Record<string, () => Promise<any>> } = { schema: npmComponentSchema, modules: npmComponentModules() }) {
   const t = convexTest(schema, {
     "./app/_generated/api.ts": async () => ({}),
     "./app/keys.ts": async () => keys,
     "./app/connectors.ts": async () => connectors,
     "./app/npmTrust.ts": async () => npmTrust,
   })
-  t.registerComponent("packageRegistryNpm", npmComponentSchema, npmComponentModules())
+  t.registerComponent("packageRegistryNpm", npm.schema, npm.modules)
   for (const mount of ["github", "backendHostConvex", "taskBoardJira", "cloudflare", "computeDigitalOcean", "maple"]) {
     t.registerComponent(mount, defineSchema({}), emptyConnectorModules())
   }
   return t
 }
+
+/**
+ * npm, as this process serves it: a package the account may write to, whose trusted publishers wait behind npm's
+ * security-key page. The page accepts only a signature by the key registered on the account, as WebAuthn checks one.
+ */
+const NPM_SITE = npmIdentity.passkeySites[0]
+const npm = { registered: undefined as { readonly credentialId: string; readonly publicKeySpki: string } | undefined, approved: false, writes: [] as Array<string> }
+let npmServer: ReturnType<typeof Bun.serve>
+const fromUrl = (value: string) => new Uint8Array(Buffer.from(value, "base64url"))
+const sha256 = async (bytes: Uint8Array<ArrayBuffer>) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+/** ECDSA's DER signature as WebCrypto takes it: r and s, 32 bytes each. */
+const rawSignature = (der: Uint8Array) => {
+  const integerAt = (offset: number) => ({ bytes: der.slice(offset + 2, offset + 2 + der[offset + 1]!), next: offset + 2 + der[offset + 1]! })
+  const r = integerAt(2)
+  const s = integerAt(r.next)
+  const padded = (bytes: Uint8Array) => { const out = new Uint8Array(32); const trimmed = bytes.slice(Math.max(0, bytes.length - 32)); out.set(trimmed, 32 - trimmed.length); return out }
+  return new Uint8Array([...padded(r.bytes), ...padded(s.bytes)])
+}
+const accepts = async (assertion: { readonly id: string; readonly response: { readonly authenticatorData: string; readonly clientDataJSON: string; readonly signature: string } }) => {
+  if (npm.registered === undefined || assertion.id !== npm.registered.credentialId) return false
+  const authenticatorData = fromUrl(assertion.response.authenticatorData)
+  const site = await sha256(new TextEncoder().encode(NPM_SITE))
+  if (site.some((byte, index) => authenticatorData[index] !== byte)) return false
+  return await verifyP256Signature(npm.registered.publicKeySpki, new Uint8Array([...authenticatorData, ...await sha256(fromUrl(assertion.response.clientDataJSON))]).buffer, rawSignature(fromUrl(assertion.response.signature)).buffer)
+}
+beforeAll(() => {
+  npmServer = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: async (request) => {
+      const { pathname, origin } = new URL(request.url)
+      if (request.method !== "GET") npm.writes.push(`${request.method} ${pathname}`)
+      if (pathname === "/-/whoami") return Response.json({ username: "jive-bot" })
+      if (pathname === "/-/user/jive-bot/package") return Response.json({ "@jive-sh/jive": "write" })
+      if (pathname === "/-/package/@jive-sh%2fjive/trust") return Response.json({ authUrl: `${origin}/auth/cli/1`, doneUrl: `${origin}/-/v1/done?authId=1` }, { status: 401 })
+      if (pathname === "/auth/cli/1") {
+        const allowCredentials = npm.registered === undefined ? [] : [{ type: "public-key", id: npm.registered.credentialId }]
+        return new Response(`<script>window.__context__ = ${JSON.stringify({ headerName: "x-spiferack", hash: "manifest", context: {
+          publicKeyCredentialRequestOptions: { challenge: Buffer.alloc(16, 5).toString("base64url"), rpId: NPM_SITE, allowCredentials },
+          csrftoken: "csrf", action: "/login/security-key/1", isNewPublishAuthEscalation: true,
+        } })}</script>`, { headers: { "content-type": "text/html" } })
+      }
+      if (pathname === "/login/security-key/1") {
+        npm.approved = await accepts((await request.json() as any).webAuthnAssertion)
+        return npm.approved ? Response.json({ ok: true }) : new Response(null, { status: 401 })
+      }
+      if (pathname === "/-/v1/done") return npm.approved ? Response.json({ token: "one-time-result" }) : new Response(null, { status: 202 })
+      return new Response(null, { status: 404 })
+    },
+  })
+})
+afterAll(() => npmServer.stop(true))
 
 const originalConnectionKey = process.env["CONNECTION_KEY"]
 beforeEach(() => {
@@ -229,82 +174,55 @@ afterEach(() => {
   else process.env["CONNECTION_KEY"] = originalConnectionKey
 })
 
-test("keys:initialize and connectors:configurePasskeySigners wire internal signing and passkeySetup end to end", async () => {
-  const t = makeFixture()
-  const owner = t.withIdentity({ issuer: WORKER_ISSUER, subject: "owner-1", organization, role: "owner" })
-  const member = t.withIdentity({ issuer: WORKER_ISSUER, subject: "member-1", organization, role: "member" })
-  const npmComponents = componentsGeneric().packageRegistryNpm as unknown as {
-    connection: { seed: any }
-    passkeyReference: { invokeSigner: any }
+test("an owner completes npm's setup step once npm accepts the organization's passkey, through npm's own connector", async () => {
+  process.env["NPM_REGISTRY_URL"] = npmServer.url.origin
+  try {
+    const t = makeFixture(await realNpmComponent())
+    const owner = t.withIdentity({ issuer: WORKER_ISSUER, subject: "owner-1", organization, role: "owner" })
+    const member = t.withIdentity({ issuer: WORKER_ISSUER, subject: "member-1", organization, role: "member" })
+    const component = componentsGeneric().packageRegistryNpm as any
+    const account = async () => (await member.query(makeFunctionReference<"query">("connectors:groups"), {})).categories
+      .flatMap((category: any) => category.connectors).find((one: any) => one.mount === "packageRegistryNpm").connections[0]
+
+    const firstInit = await t.action(makeFunctionReference<"action">("keys:initialize"), {})
+    expect(firstInit.created).toEqual({ passkeyKey: true, sshKey: true })
+    expect(await t.action(makeFunctionReference<"action">("keys:initialize"), {})).toEqual({ ...firstInit, created: { passkeyKey: false, sshKey: false } })
+    expect(await t.action(makeFunctionReference<"action">("connectors:configurePasskeySigners"), {})).toEqual({ configured: ["packageRegistryNpm"], skipped: [] })
+
+    const connected = await t.action(component.connection.connect, {
+      organization, reach: ["*"], requested: [{ provider: "package-registry", resourceType: "package" }],
+      // The text jive-connector-npm 0.4.0 stored, which this deployment holds.
+      blob: JSON.stringify({ token: "npm-session-token", endable: false, sessionExpiresAt: Date.now() + 3_600_000 }),
+    })
+    const connectionId = `packageRegistryNpm:${connected.connection}`
+    const complete = (person: typeof owner) => person.action(makeFunctionReference<"action">("connectors:completeSetupStep"), { connectionId, step: "passkey" })
+    const incomplete = { _tag: "SetupIncomplete", missing: ["passkey"] }
+    const listed = await account()
+    expect(listed).toMatchObject({
+      connectionId, accountName: "jive-bot", status: incomplete,
+      setup: [{ step: "passkey", rpId: NPM_SITE, url: "https://www.npmjs.com/settings/jive-bot/tfa", signerConfigured: true }],
+      passkeySetup: { rpId: NPM_SITE, signerConfigured: true, verified: false, verifiedAt: null },
+    })
+    expect(await complete(owner)).toEqual({ status: "refused", reason: `This organization has no passkey for ${NPM_SITE} yet.` })
+
+    const passkey = await owner.action(makeFunctionReference<"action">("keys:createPasskey"), { rpId: NPM_SITE })
+    // The person said so, but npm doesn't know the key: nothing is completed.
+    expect(await complete(owner)).toMatchObject({ status: "refused" })
+    expect((await account()).status).toEqual(incomplete)
+
+    npm.registered = passkey
+    expect(await complete(member)).toMatchObject({ status: "refused" })
+    expect((await account()).status).toEqual(incomplete)
+    expect(await complete(owner)).toEqual({ status: "completed" })
+    const done = await account()
+    expect(done.status).toEqual({ _tag: "Connected" })
+    expect(done.passkeySetup).toMatchObject({ verified: true, verifiedAt: done.setup[0].completedAt })
+    // The only thing sent to npm that isn't a read is its own page's form.
+    expect(new Set(npm.writes)).toEqual(new Set(["POST /login/security-key/1"]))
+    expect(JSON.stringify([listed, done])).not.toContain("npm-session-token")
+  } finally {
+    delete process.env["NPM_REGISTRY_URL"]
   }
-  const npmId = await t.mutation(npmComponents.connection.seed, {
-    organization,
-    accountId: "npm-acct-1",
-    accountName: "jive-bot",
-  })
-  const connectionId = `packageRegistryNpm:${npmId}`
-
-  const firstInit = await t.action(makeFunctionReference<"action">("keys:initialize"), {})
-  const secondInit = await t.action(makeFunctionReference<"action">("keys:initialize"), {})
-  expect(firstInit.created).toEqual({ passkeyKey: true, sshKey: true })
-  expect(secondInit).toEqual({
-    passkeyPublicKeySpki: firstInit.passkeyPublicKeySpki,
-    sshPublicKey: firstInit.sshPublicKey,
-    created: { passkeyKey: false, sshKey: false },
-  })
-
-  const wired = await t.action(makeFunctionReference<"action">("connectors:configurePasskeySigners"), {})
-  expect(wired).toEqual({ configured: ["packageRegistryNpm"], skipped: [] })
-
-  const groupsBefore = await member.query(makeFunctionReference<"query">("connectors:groups"), {})
-  const npmBefore = groupsBefore.categories
-    .flatMap((c: any) => c.connectors)
-    .find((c: any) => c.mount === "packageRegistryNpm").connections[0]
-  expect(npmBefore.passkeySetup).toEqual({
-    rpId: NPM_PASSKEY_RP_ID,
-    tfaSetupUrl: "https://www.npmjs.com/settings/jive-bot/tfa",
-    instructions: `Add the ${organization} organization passkey on npm's 2FA settings page.`,
-    signerConfigured: true,
-    verified: false,
-    verifiedAt: null,
-  })
-
-  const created = await owner.action(makeFunctionReference<"action">("keys:createPasskey"), { rpId: NPM_PASSKEY_RP_ID })
-  expect(created.rpId).toBe(NPM_PASSKEY_RP_ID)
-  expect(created.publicKeySpki).toBe(firstInit.passkeyPublicKeySpki)
-
-  // Verify the mounted npm component can invoke the registered internal FunctionHandle and produce a valid P-256 signature.
-  const payload = new TextEncoder().encode("jive-npm-passkey-test").buffer
-  const signed = await t.action(npmComponents.passkeyReference.invokeSigner, {
-    organization,
-    rpId: NPM_PASSKEY_RP_ID,
-    signedBytes: payload,
-  })
-  expect(signed.credentialId).toBe(created.credentialId)
-  expect(await verifyP256Signature(created.publicKeySpki, payload, signed.signature)).toBe(true)
-
-  // Non-owners cannot mark passkey verified; owner can.
-  expect(await member.mutation(makeFunctionReference<"mutation">("connectors:markPasskeyVerified"), { connectionId })).toMatchObject({
-    status: "refused",
-  })
-  const verified = await owner.mutation(makeFunctionReference<"mutation">("connectors:markPasskeyVerified"), { connectionId })
-  expect(verified).toEqual({
-    status: "verified",
-    connectionId,
-    account: "jive-bot",
-    passkeyId: created.credentialId,
-    verifiedAt: expect.any(Number),
-  })
-
-  const groupsAfter = await member.query(makeFunctionReference<"query">("connectors:groups"), {})
-  const npmAfter = groupsAfter.categories
-    .flatMap((c: any) => c.connectors)
-    .find((c: any) => c.mount === "packageRegistryNpm").connections[0]
-  expect(npmAfter.passkeySetup).toMatchObject({
-    signerConfigured: true,
-    verified: true,
-    verifiedAt: verified.verifiedAt,
-  })
 })
 
 test("npmTrust exposes only read-only status and deploy grant sync, with manual approval-session polling retired", async () => {

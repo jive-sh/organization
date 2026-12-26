@@ -106,11 +106,10 @@ or the organization runs it (self-hosted), as the organization chose when it was
   `installCiHttp` in `http.ts` exposing `/ci/connectors/discover` and `/ci/connectors/on` to deploy jobs
   (`pipelineJobOf`, holder `repository:<repoId>`) and narrow shared-pipeline CI jobs (`pipelineCiJobOf`, holder
   `ci-job:<repoId>`), while keeping connect/disconnect/default/binding mutations owner-only and deploy-only CI routes
-  gated by `pipelineJobOf`. `connectors:groups` returns v1 `passkeySetup` status on connected
-  npm accounts (`tfaSetupUrl`, `signerConfigured`, `verified`, `verifiedAt`), and an owner marks an npm connection's
-  passkey verified through `connectors:markPasskeyVerified` (which currently verifies the organization server holds a
-  passkey for `www.npmjs.com`; live provider-side verification of the organization's `credentialId` is tracked in
-  [jive-sh/jive-connector-npm#5](https://github.com/jive-sh/jive-connector-npm/issues/5)). `compute.ts` runs DigitalOcean
+  gated by `pipelineJobOf`. `connectors:groups` answers each account's status
+  (`Connected`, `SetupIncomplete` or `SignInExpired`) and its setup steps. npm's one step, adding the organization's
+  passkey to the npm account, is completed by an owner through `connectors:completeSetupStep`, once npm accepts the
+  passkey. `compute.ts` runs DigitalOcean
   workers and filesystems (`compute:run`, `get`, `remove`, `createFilesystem`, `removeFilesystem`, an owner's `allow`),
   and `http.ts` takes each worker's report at `/connectors/compute/digitalocean/worker-report`. Existing member actions
   `compute:createVolume` and `compute:removeVolume` and their CI aliases retain the same caller checks. Workflows get
@@ -121,9 +120,8 @@ or the organization runs it (self-hosted), as the organization chose when it was
   organization passkey APIs (`signingPasskey`, `accountKeys.orgKeychain`, and `POST /org-passkey/npm`) have been
   retired ([jive-sh/server#7](https://github.com/jive-sh/server/pull/7)). On deploy, `keys:initialize` idempotently
   generates the organization's P-256 passkey root key and Ed25519 SSH key if missing without rotating existing keys,
-  and `connectors:configurePasskeySigners` registers an internal Convex `FunctionHandle` for
-  `keys:signPasskeyInternal` on `packageRegistryNpm` (`jive-connector-npm` 0.3.0) so npm passkey assertions sign
-  in-process with no HTTP loopback. For v1 connector passkey registration, owners use validated deep links, concise
+  and `connectors:configurePasskeySigners` gives `packageRegistryNpm` its own key to `connectors:signPasskey`, which
+  signs for the sites its identity declares, `www.npmjs.com` alone. For v1 connector passkey registration, owners use validated deep links, concise
   setup instructions, and the Jive app as a native OS Passkey Provider (Android 14+ `CredentialProviderService`, iOS
   17+ and macOS 14+ `ASCredentialProviderViewController`), gated in Jive app `0.11.0+` by a live OS provider check
   (blocking Step 1 Settings button) and `passkeyProviderEnabled` session readiness on `@jive-sh/server`—replacing

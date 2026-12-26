@@ -3,6 +3,7 @@ import {
   type FunctionReference, type GenericDataModel, type GenericQueryCtx,
 } from "convex/server"
 import { v } from "convex/values"
+import { Option } from "effect"
 import { callerOf, GITHUB_OWNER_ID_VARIABLE, pipelineIdentitiesOf } from "jive-abstract-organization/app/index.js"
 import { connectors, organization } from "./installed"
 import { repositoryAccounts } from "./repositoryAccounts"
@@ -27,7 +28,9 @@ const npm = componentsGeneric()[mount] as unknown as {
 const pipelineIdentities = pipelineIdentitiesOf(connectors)
 
 async function ownerOf(ctx: { auth: { getUserIdentity(): Promise<Record<string, unknown> | null> } }) {
-  const answer = callerOf(await ctx.auth.getUserIdentity(), { organization, githubOwnerId: process.env[GITHUB_OWNER_ID_VARIABLE], now: Date.now(), pipelineIdentities })
+  const answer = callerOf(Option.fromNullOr(await ctx.auth.getUserIdentity()), {
+    organization, maybeGithubOwnerId: Option.fromUndefinedOr(process.env[GITHUB_OWNER_ID_VARIABLE]), now: Date.now(), pipelineIdentities,
+  })
   return answer.status === "allowed" && answer.caller.kind === "person" && answer.caller.role === "owner" ? answer.caller.account : null
 }
 

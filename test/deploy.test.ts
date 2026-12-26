@@ -64,13 +64,13 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     await expect(newClient().action(makeFunctionReference<"action">("workers:resourceCall"), { run: "x", resource: "source", module: "repositories", function: "get" })).rejects.toThrow("WorkerRefused")
     for (const path of ["proposals:put", "proposals:remove"])
       await expect(newClient().mutation(makeFunctionReference<"mutation">(path), {})).rejects.toThrow("Could not find public function")
-    for (const path of ["connectors:connections", "connectors:serverEnvironment", "connectors:configurePasskeySigners", "connectors:runDeploySetup", "connectors:_cliState", "connectors:_readPendingConnect", "pipelineSites:archiveSize", "keys:initialize", "keys:lookupPasskeyInternal", "keys:signPasskeyInternal", "keys:signSshInternal", "keys:_keyState", "keys:_storePasskeyKey", "keys:_storePasskeyCredential", "keys:_passkeyForSigning", "keys:_storeSshKey", "keys:_sshForSigning"]) {
+    for (const path of ["connectors:connections", "connectors:serverEnvironment", "connectors:configurePasskeySigners", "connectors:runDeploySetup", "connectors:signPasskey", "connectors:_storePasskeySigners", "connectors:_passkeySignerMount", "connectors:_cliState", "connectors:_readPendingConnect", "pipelineSites:archiveSize", "keys:initialize", "keys:lookupPasskeyInternal", "keys:signSshInternal", "keys:_keyState", "keys:_storePasskeyKey", "keys:_storePasskeyCredential", "keys:_passkeyForSigning", "keys:_storeSshKey", "keys:_sshForSigning"]) {
       await expect(newClient().query(makeFunctionReference<"query">(path), {})).rejects.toThrow("Could not find public function")
     }
     for (const path of ["connectors:_recordConnectionAlias", "connectors:_deleteConnectionAlias", "connectors:_recordPendingConnect", "connectors:_clearPendingConnect"]) {
       await expect(newClient().mutation(makeFunctionReference<"mutation">(path), {})).rejects.toThrow("Could not find public function")
     }
-    for (const path of ["connectors:connectFromVariable", "connectors:sealForImport", "connectors:configurePasskeySigners", "connectors:runDeploySetup", "keys:initialize", "keys:signPasskeyInternal", "keys:signSshInternal"]) {
+    for (const path of ["connectors:connectFromVariable", "connectors:sealForImport", "connectors:configurePasskeySigners", "connectors:runDeploySetup", "connectors:signPasskey", "keys:initialize", "keys:signSshInternal"]) {
       await expect(newClient().action(makeFunctionReference<"action">(path), {})).rejects.toThrow("Could not find public function")
     }
     // Compute and site publishing answer a caller with no token only that it may not.
@@ -92,6 +92,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:clearProviderDefault"), { provider: "observability" })).toMatchObject({ status: "refused" })
     expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:setBinding"), { scopeKind: "repository", scopeId: "42", provider: "observability", connection: "maple.default" })).toMatchObject({ status: "refused" })
     expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:removeBinding"), { scopeKind: "repository", scopeId: "42", provider: "observability" })).toMatchObject({ status: "refused" })
+    expect(await newClient().action(makeFunctionReference<"action">("connectors:completeSetupStep"), { connectionId: "packageRegistryNpm:1", step: "passkey" })).toMatchObject({ status: "refused" })
     expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:markPasskeyVerified"), { connectionId: "packageRegistryNpm:1" })).toMatchObject({ status: "refused" })
     expect(await Bun.file(new URL("../.env.local", import.meta.url)).text()).toBe(envBefore)
   })
