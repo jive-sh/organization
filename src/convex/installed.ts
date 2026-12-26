@@ -7,6 +7,7 @@ import { convexIdentity } from "jive-connector-convex"
 import { digitalOceanIdentity } from "jive-connector-digitalocean"
 import { cloudflareIdentity } from "jive-connector-cloudflare"
 import { githubIdentity } from "jive-connector-github"
+import { mapleIdentity } from "jive-connector-maple"
 import { npmIdentity } from "jive-connector-npm"
 import { jiraIdentity } from "jive-connector-jira"
 
@@ -43,4 +44,5 @@ export const connectors: ReadonlyArray<InstalledConnector> = [
   { mount: "taskBoardJira", identity: jiraIdentity, requestedResources: true },
   { mount: "cloudflare", identity: cloudflareIdentity, requestedResources: true },
   { mount: "computeDigitalOcean", identity: digitalOceanIdentity, requestedResources: true },
+  { mount: "maple", identity: mapleIdentity, requestedResources: true },
 ]

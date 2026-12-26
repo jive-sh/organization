@@ -56,8 +56,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
     `computeLauncher.ts`). `workflows.ts` makes the internal functions over them, refusing definitions that name other
     workflows than `installed.ts` does, with the hooks that hand a task to a sub-workflow (`startSubWorkflowTasks`,
     `subWorkflowTaskEnded`, `sweepSubWorkflowTasks`);
-  - its six connectors, each a dependency in `package.json`, mounted in `convex.config.ts`: `jive-connector-github` as
-    `github`, `jive-connector-cloudflare` as `cloudflare`, and, under the names Jive's server used, `packageRegistryNpm`,
+  - its seven connectors, each a dependency in `package.json`, mounted in `convex.config.ts`: `jive-connector-github` as
+    `github`, `jive-connector-cloudflare` as `cloudflare`, `jive-connector-maple` as `maple`, and, under the names Jive's
+    server used, `packageRegistryNpm`,
     `backendHostConvex`, `taskBoardJira` and `computeDigitalOcean`. Each seals its connections under this server's own
     `CONNECTION_KEY`, kept for the organization name `jive-sh`. Jira's is mounted with no OAuth client, so it doesn't
     sign in yet. Convex's signs in by the Convex CLI's device grant on this server since `jive-connector-convex`
@@ -77,6 +78,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
     `jive-connector-cloudflare` was swapped in the same way under the legacy mount `domainHostCloudflare`. Since 0.10.5
     it is mounted as `cloudflare`, the name its component declares and the one Add connector writes. The legacy mount
     held no connection, and Convex keeps its unmounted tables. A Cloudflare sign-in also offers Workers and R2 buckets.
+    `maple` runs `jive-connector-maple`, signing in by Maple's CLI device grant on this server and exposing the
+    `observability` provider (`metric`, `monitor`, and `log` resource types) with sealed CLI API key and managed OTLP
+    source credentials.
 - `workflowView.ts` is what a member sees of the workflows, with the token Jive's server signs for them: `list`, every
   installed workflow with its counts and registered package, and the reads the Jive app's diagram makes (`workflow`, `activityRuntime`, `counts`, `tasksAt`,
   `stepStats`, `stepRuns`, `task`), an owner's `setBudgets`, and the organization's spending limit: a member reads it

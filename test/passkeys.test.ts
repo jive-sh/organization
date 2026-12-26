@@ -214,7 +214,7 @@ function makeFixture() {
     "./app/npmTrust.ts": async () => npmTrust,
   })
   t.registerComponent("packageRegistryNpm", npmComponentSchema, npmComponentModules())
-  for (const mount of ["github", "backendHostConvex", "taskBoardJira", "cloudflare", "computeDigitalOcean"]) {
+  for (const mount of ["github", "backendHostConvex", "taskBoardJira", "cloudflare", "computeDigitalOcean", "maple"]) {
     t.registerComponent(mount, defineSchema({}), emptyConnectorModules())
   }
   return t

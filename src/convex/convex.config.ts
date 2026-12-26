@@ -6,6 +6,7 @@ import backendHostConvex from "jive-connector-convex/convex.config.js"
 import computeDigitalOcean from "jive-connector-digitalocean/convex.config.js"
 import cloudflare from "jive-connector-cloudflare/convex.config.js"
 import github from "jive-connector-github/convex.config.js"
+import maple from "jive-connector-maple/convex.config.js"
 import packageRegistryNpm from "jive-connector-npm/convex.config.js"
 import taskBoardJira from "jive-connector-jira/convex.config.js"
 import { connectors, workflowNames } from "./installed"
@@ -31,6 +32,8 @@ installConnectors({
     taskBoardJira: { component: taskBoardJira, env: { REQUIRE_ACCOUNT_ACTIVATION: "true" } },
     cloudflare: { component: cloudflare, env: { REQUIRE_ACCOUNT_ACTIVATION: "true" } },
     computeDigitalOcean: { component: computeDigitalOcean, env: { WORKER_REPORT_URL: app.env.WORKER_REPORT_URL, WORKER_SCOPED_POOL: computeScope.workerScopedPool } },
+    // Signs in by Maple's CLI device grant on this deployment, sealing its API key and managed OTLP source token.
+    maple: { component: maple },
   },
 })
 
