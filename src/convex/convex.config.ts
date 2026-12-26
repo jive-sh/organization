@@ -27,13 +27,13 @@ installConnectors({
     github: { component: github, env: { REQUIRE_ACCOUNT_ACTIVATION: "true" } },
     packageRegistryNpm: { component: packageRegistryNpm, env: { NPM_REGISTRY_URL: app.env.NPM_REGISTRY_URL, REQUIRE_ACCOUNT_ACTIVATION: "true" } },
     // Signs in by the Convex CLI device grant on this deployment (jive-connector-convex 0.2.0), so it needs no OAuth client.
-    backendHostConvex: { component: backendHostConvex },
+    backendHostConvex: { component: backendHostConvex, env: {} },
     // Mounted with no OAuth client: where its client secret lives is an open decision, so it does not sign in yet.
     taskBoardJira: { component: taskBoardJira, env: { REQUIRE_ACCOUNT_ACTIVATION: "true" } },
     cloudflare: { component: cloudflare, env: { REQUIRE_ACCOUNT_ACTIVATION: "true" } },
     computeDigitalOcean: { component: computeDigitalOcean, env: { WORKER_REPORT_URL: app.env.WORKER_REPORT_URL, WORKER_SCOPED_POOL: computeScope.workerScopedPool } },
     // Signs in by Maple's CLI device grant on this deployment, sealing its API key and managed OTLP source token.
-    maple: { component: maple },
+    maple: { component: maple, env: {} },
   },
 })
 

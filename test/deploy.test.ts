@@ -4,7 +4,7 @@ import { BunServices } from "@effect/platform-bun"
 import { Effect, pipe, Redacted } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { makeFunctionReference } from "convex/server"
-import { ConvexCliDeployer } from "jive-abstract-organization"
+import { ConvexCliDeployer, DEPLOY_SETUP_DEFAULTS } from "jive-abstract-organization"
 import manifest from "../package.json"
 import { newClient, url } from "./harness"
 
@@ -29,9 +29,9 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
             base: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
           })
           yield* Effect.gen(() => deployer.deploy({ hosting: "selfHosted", url, adminKey: Redacted.make(config.adminKey) }, {
+            ...DEPLOY_SETUP_DEFAULTS,
             organization: manifest.jive.organization.name,
             githubOwner: { id: "1", login: "jive-sh" },
-            bindings: [],
           }))
         }),
         Effect.provide(BunServices.layer),

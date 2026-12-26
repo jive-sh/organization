@@ -38,11 +38,11 @@ export const workflowNames: ReadonlyArray<string> = [
  * `convex.config.ts` mounts each one's component under that name.
  */
 export const connectors: ReadonlyArray<InstalledConnector> = [
-  { mount: "github", identity: githubIdentity, requestedResources: true },
-  { mount: "packageRegistryNpm", identity: npmIdentity, requestedResources: true },
-  { mount: "backendHostConvex", identity: convexIdentity, requestedResources: true },
-  { mount: "taskBoardJira", identity: jiraIdentity, requestedResources: true },
-  { mount: "cloudflare", identity: cloudflareIdentity, requestedResources: true },
-  { mount: "computeDigitalOcean", identity: digitalOceanIdentity, requestedResources: true },
-  { mount: "maple", identity: mapleIdentity, requestedResources: true },
+  { mount: "github", identity: githubIdentity, requestedResources: true, modelGroups: false, movesFrom: [] },
+  { mount: "packageRegistryNpm", identity: npmIdentity, requestedResources: true, modelGroups: false, movesFrom: [] },
+  { mount: "backendHostConvex", identity: convexIdentity, requestedResources: true, modelGroups: false, movesFrom: [] },
+  { mount: "taskBoardJira", identity: jiraIdentity, requestedResources: true, modelGroups: false, movesFrom: [] },
+  { mount: "cloudflare", identity: cloudflareIdentity, requestedResources: true, modelGroups: false, movesFrom: [] },
+  { mount: "computeDigitalOcean", identity: digitalOceanIdentity, requestedResources: true, modelGroups: false, movesFrom: [] },
+  { mount: "maple", identity: mapleIdentity, requestedResources: true, modelGroups: false, movesFrom: [] },
 ]
