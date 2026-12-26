@@ -1,8 +1,7 @@
-import { makeFunctionReference } from "convex/server"
 import { workflowCommentFunctions } from "jive-abstract-organization/app/index.js"
 import { organization } from "./organization"
+import { internalReference } from "./references"
 
-const internal = (name: string) => makeFunctionReference<any>(`workflows:${name}`) as any
 const encode = encodeURIComponent
 
 /**
@@ -12,7 +11,7 @@ const encode = encodeURIComponent
  */
 export const comments = workflowCommentFunctions({
   organization,
-  workflows: { createTask: internal("createTask"), workflow: internal("workflow") },
+  workflows: { createTask: internalReference<"mutation">("workflows:createTask"), workflow: internalReference<"query">("workflows:workflow") },
   answeredBy: "commentAnswering",
   linkOf: ({ organization, workflow, version, element, comment }) =>
     `https://jive.sh/organizations?name=${encode(organization)}&tab=workflows&workflow=${encode(workflow)}&version=${encode(version.kind === "current" ? "current" : version.ref)}&element=${encode(element)}&comment=${encode(comment)}`,

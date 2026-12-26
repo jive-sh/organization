@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, expect, test } from "bun:test"
 import { Array, Option } from "effect"
-import { sourceHead } from "../src/convex/sourceHead"
+import { findSourceHead } from "../src/convex/sourceHead"
 
 /** The commit Add connector and Add workflow build on: the head of the very repository the deploy recorded, or none. */
 
@@ -31,7 +31,7 @@ const answering = (...answers: ReadonlyArray<{ readonly status: number; readonly
   }, { preconnect: original.preconnect })
 }
 const ok = (body: unknown) => ({ status: 200, body: JSON.stringify(body) })
-const found = async () => Option.fromNullOr(await sourceHead(repository))
+const found = () => findSourceHead(repository)
 
 test("is the head GitHub names for the repository with the recorded id, asked without a credential", async () => {
   answering(ok(metadata), ok(ref))
@@ -53,7 +53,7 @@ test.each([
 })
 
 test.each([
-  { name: "GitHub refuses the repository", answers: [{ status: 404, body: "{}" }] },
+  { name: "GitHub refuses the repository", answers: [{ status: 404, body: JSON.stringify(metadata) }, ok(ref)] },
   { name: "GitHub refuses the branch", answers: [ok(metadata), { status: 404, body: JSON.stringify(ref) }] },
   { name: "the branch is a tag", answers: [ok(metadata), ok({ object: { type: "tag", sha: HEAD } })] },
   { name: "the commit isn't one", answers: [ok(metadata), ok({ object: { type: "commit", sha: "main" } })] },

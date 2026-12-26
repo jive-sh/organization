@@ -7,9 +7,9 @@ import { commentAnswering } from "jive-agentic-workflow-comment-answering/workfl
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows"
 import manifest from "../../package.json"
 
-function fromInstalledPackage(definition: Workflow.WorkflowDefinition<any, any>, name: keyof typeof manifest.dependencies, repository: string) {
-  // The installed package pins identify older definitions built before provenance was emitted.
-  return { ...definition, package: Option.orElse(definition.package ?? Option.none(), () =>
+function fromInstalledPackage<Definition extends Pick<Workflow.WorkflowDefinition, "package">>(definition: Definition, name: keyof typeof manifest.dependencies, repository: string) {
+  // The installed package pins identify older definitions built before provenance was emitted: those have no `package` at all.
+  return { ...definition, package: Option.orElse(Option.flatten(Option.fromNullishOr(definition.package)), () =>
     Option.some({ name, version: manifest.dependencies[name], repository })) }
 }
 
@@ -21,7 +21,7 @@ function fromInstalledPackage(definition: Workflow.WorkflowDefinition<any, any>,
  * compute path: its step runs on a machine the platform starts. Comment answering answers the comments members leave on
  * the workflows' diagrams (`comments.ts`).
  */
-export const workflows: ReadonlyArray<Workflow.WorkflowDefinition<any, any>> = [
+export const workflows = [
   fromInstalledPackage(computeCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
   // The manifest binds the worker pool. The proof stays idle without its filesystem.
   fromInstalledPackage(computeMountCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),

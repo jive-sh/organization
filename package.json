@@ -3,7 +3,7 @@
   "license": "MIT",
   "name": "jive-sh-organization",
   "description": "The jive-sh organization: its Convex server, which installs its connectors and workflows, deployed to the organization's Convex server on Jive.",
-  "version": "0.27.0",
+  "version": "0.27.1",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -11,7 +11,7 @@
     "@jive-sh/workflow-platform": "4.3.0",
     "convex": "1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-organization": "0.53.0",
+    "jive-abstract-organization": "0.54.0",
     "jive-agentic-workflow-command-doc-maintenance": "0.4.0",
     "jive-agentic-workflow-comment-answering": "0.7.1",
     "jive-agentic-workflow-compute-check": "0.5.0",
@@ -33,7 +33,7 @@
   "scripts": {
     "jive:cicd:get-config": "jive-organization cicd get-config",
     "jive:cicd:build": "bun run prepare:legacy && jive-organization cicd build",
-    "jive:cicd:audit": "bun run prepare:legacy && jive-organization cicd audit && bun test test/compute-cutover.test.ts test/review.test.ts test/activity.test.ts test/skill-refinement-cutover.test.ts test/contents-cutover.test.ts test/passkeys.test.ts test/cli-v2.test.ts test/npm-trust.test.ts test/source-head.test.ts test/release-readback.test.ts test/pending-input.test.ts && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh",
+    "jive:cicd:audit": "bun run prepare:legacy && jive-organization cicd audit && bun test test/compute-cutover.test.ts test/review.test.ts test/activity.test.ts test/skill-refinement-cutover.test.ts test/contents-cutover.test.ts test/passkeys.test.ts test/cli-v2.test.ts test/npm-trust.test.ts test/source-head.test.ts test/release-readback.test.ts test/pending-input.test.ts test/guarded-registration.test.ts && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh",
     "jive:cicd:deploy:plan": "jive-organization cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-organization cicd upload-artifacts",
     "jive:cicd:deploy": "bash ci/compute-dispatch.sh",

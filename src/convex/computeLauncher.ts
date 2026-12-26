@@ -1,6 +1,7 @@
 import { computeScope } from "./computeScope"
 import { componentsGeneric, internalMutationGeneric, internalQueryGeneric, makeFunctionReference, type DataModelFromSchemaDefinition, type QueryBuilder } from "convex/server"
-import { v } from "convex/values"
+import { v, type Infer } from "convex/values"
+import { Option } from "effect"
 import { computeLauncherFunctions } from "jive-abstract-organization/app/index.js"
 import { connectors, organization } from "./installed"
 import { workflows } from "./installedWorkflows"
@@ -18,16 +19,20 @@ export const { prepare: prepareComponent, wake, launch, worker, claim, settle, l
   components: componentsGeneric(),
 })
 
+const preparation = v.object({
+  organization: v.string(), activate: v.optional(v.boolean()),
+  provision: v.optional(v.array(v.object({ connection: v.string(), instance: v.string() }))),
+})
+const migrated = v.object({ grants: v.number(), resources: v.number() })
+const prepareReference = makeFunctionReference<"mutation", Infer<typeof preparation>, Infer<typeof migrated>>("computeLauncher:prepareComponent")
+
 /** Keep the connector's aggregate migration receipt in the same transaction as preparation. */
 export const prepare = internalMutationGeneric({
-  args: {
-    organization: v.string(), activate: v.optional(v.boolean()),
-    provision: v.optional(v.array(v.object({ connection: v.string(), instance: v.string() }))),
-  },
-  returns: v.object({ grants: v.number(), resources: v.number() }),
+  args: preparation.fields,
+  returns: migrated,
   handler: async (ctx, args) => {
-    const counts = await ctx.runMutation(makeFunctionReference<"mutation">("computeLauncher:prepareComponent"), args)
-    if (!args.activate) await ctx.db.insert("computeMigrations", { grants: counts.grants, resources: counts.resources })
+    const counts = await ctx.runMutation(prepareReference, args)
+    if (!Option.contains(Option.fromUndefinedOr(args.activate), true)) await ctx.db.insert("computeMigrations", { grants: counts.grants, resources: counts.resources })
     return counts
   },
 })
@@ -38,19 +43,19 @@ const internalQuery: QueryBuilder<DataModelFromSchemaDefinition<typeof schema>, 
 export const releaseReadback = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const preparation = await ctx.db.query("computePreparation").unique()
+    const maybePreparation = Option.fromNullOr(await ctx.db.query("computePreparation").unique())
     const migrations = await ctx.db.query("computeMigrations").collect()
-    const schedule = await ctx.db.query("computeSchedules").withIndex("by_module", (q) =>
-      q.eq("module", "computeLauncher")).unique()
-    const job = schedule && await ctx.db.system.get(schedule.job)
+    const maybeSchedule = Option.fromNullOr(await ctx.db.query("computeSchedules").withIndex("by_module", (q) =>
+      q.eq("module", "computeLauncher")).unique())
+    const maybeJob = Option.isSome(maybeSchedule) ? Option.fromNullOr(await ctx.db.system.get(maybeSchedule.value.job)) : Option.none()
     const bindings = await ctx.db.query("resourceBindings").withIndex("by_workflow_resource", (q) =>
       q.eq("workflow", "computeCheck")).collect()
     const legacy = await ctx.db.query("resourceBindings").withIndex("by_provider_type", (q) =>
       q.eq("provider", "compute").eq("type", "volume")).collect()
     return {
-      active: preparation?.active === true && preparation.organization === organization &&
-        preparation.mount === "computeDigitalOcean" && preparation.workerScopedPool === computeScope.workerScopedPool,
-      scheduled: job?.name === "computeLauncher:wake" && (job.state.kind === "pending" || job.state.kind === "inProgress"),
+      active: Option.exists(maybePreparation, (preparation) => preparation.active && preparation.organization === organization &&
+        preparation.mount === "computeDigitalOcean" && Option.contains(Option.fromUndefinedOr(preparation.workerScopedPool), computeScope.workerScopedPool)),
+      scheduled: Option.exists(maybeJob, ({ name, state }) => name === "computeLauncher:wake" && (state.kind === "pending" || state.kind === "inProgress")),
       preparations: migrations.length,
       migratedGrants: migrations.reduce((sum, row) => sum + row.grants, 0),
       migratedSelections: migrations.reduce((sum, row) => sum + row.resources, 0),

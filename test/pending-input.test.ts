@@ -79,6 +79,8 @@ describe("a queue entry", () => {
     for (const other of [line("judge", "winner", "install"), line("classify", "failed", "draft"), "event.task>step.calibrate"]) expect(reads({ ...entry, line: other })).toBe(false)
     const without = { ...skillRefinement.graph, lines: skillRefinement.graph.lines.filter(({ id }) => id !== entry.line) }
     expect(reads(entry, without)).toBe(false)
+    const renamed = { ...skillRefinement.graph, lines: skillRefinement.graph.lines.map((one) => one.id === entry.line ? { ...one, id: "other" } : one) }
+    expect(reads(entry, renamed)).toBe(false)
     for (const from of [{ event: "task" as const }, { step: "retire", endState: "written" }, { step: "ab", endState: "failed" }]) {
       expect(reads(entry, { ...without, lines: [...without.lines, { id: entry.line, from, to: { step: "judge" } }] })).toBe(false)
     }
@@ -94,12 +96,14 @@ describe("a queue entry", () => {
     ["without its item", without("item")],
     ["with an empty item", having({ item: "" })],
     ["without its machine", without("machine")],
+    ["with an empty machine", having({ machine: "" })],
     ["without its inputs", without("inputs")],
     ["without its classification", without("classified")],
     ["in its second round", having({ round: 2 })],
     ["without its progress", without("progressSha")],
     ["with a progress that is no hash", having({ progressSha: "a".repeat(63) })],
     ["with a ranking", having({ ranked: { file: "judged.json", sha, winner: 1, why: "verified" } })],
+    ["that was installed", having({ installed: { skill: "s", rule: "r", wordsBefore: 1, wordsAfter: 1, files: [], rebased: false, syncListLine: "" } })],
     ["with a field nobody knows", having({ unknown: 1 })],
     ["with a field of another type", having({ item: 1 })],
     ["without item.md", lacking("item.md")],

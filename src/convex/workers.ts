@@ -1,10 +1,8 @@
 import { computeScope } from "./computeScope"
-import { makeFunctionReference } from "convex/server"
 import { workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js"
 import { comments } from "./comments"
 import { organization, workerModelResources } from "./installed"
-
-const internal = (name: string, module = "workflows") => makeFunctionReference<any>(`${module}:${name}`) as any
+import { internalReference } from "./references"
 
 /**
  * What the organization's workers may call: today the compute workers the platform starts (`computeLauncher.ts`), each
@@ -24,9 +22,16 @@ export const access: WorkerAccessInput = {
     earlierTriesFile: "earlier-tries.md",
   },
   workflows: {
-    take: internal("take"), complete: internal("complete", "computeProof"), fail: internal("fail"), heartbeat: internal("heartbeat"), findTasks: internal("findTasks"),
-    budgets: internal("budgets"), createTask: internal("createTask"), workflow: internal("workflow"), task: internal("task"),
-    callResource: internal("callResource", "computeProof"),
+    take: internalReference<"mutation">("workflows:take"),
+    complete: internalReference<"mutation">("computeProof:complete"),
+    fail: internalReference<"mutation">("workflows:fail"),
+    heartbeat: internalReference<"mutation">("workflows:heartbeat"),
+    findTasks: internalReference<"query">("workflows:findTasks"),
+    budgets: internalReference<"query">("workflows:budgets"),
+    createTask: internalReference<"mutation">("workflows:createTask"),
+    workflow: internalReference<"query">("workflows:workflow"),
+    task: internalReference<"query">("workflows:task"),
+    callResource: internalReference<"action">("computeProof:callResource"),
   },
 }
 

@@ -66,6 +66,8 @@ test("migrations are summed and bindings counted by what they are", async () => 
       { ...pool, instance: "other" },
       { ...pool, provider: "elsewhere" },
       { ...pool, resource: "others" },
+      { ...pool, type: "filesystem", provider: "elsewhere" },
+      { ...pool, type: "other" },
       { ...pool, workflow: "computeMountCheck" },
       { ...pool, resource: "inputs", type: "filesystem", instance: "jive-compute-test/a" },
       { ...pool, resource: "old", type: "volume", instance: "jive-compute-test/b" },

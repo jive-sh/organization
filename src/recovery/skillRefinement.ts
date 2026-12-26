@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect"
+import { Array, Option, Schema } from "effect"
 import { runManagedTurn as previousTurn } from "../../.files/legacy/v07/index"
 import { skillRefinement } from "../../.files/legacy/v07/generated/workflows"
 
@@ -22,16 +22,18 @@ const take = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
  * Never start a new pass or a timer turn while draining an old pass.
  */
 export function runManagedTurn(input: Parameters<typeof previousTurn>[0]) {
-  const request = input.request ?? fetch
+  const request = Option.getOrElse(Option.fromUndefinedOr(input.request), () => fetch)
   return previousTurn({
     ...input,
-    request: (async (url: string | URL | Request, init?: RequestInit) => {
-      if (pathOf(init?.body).path !== "workers:take") return request(url, init)
-      const call = take(init?.body)
+    request: Object.assign(async (...[url, ...options]: Parameters<typeof fetch>) => {
+      // Every call of the 0.7 worker is a Convex call with a body, which names the function.
+      const body = Option.getOrThrow(Option.flatMap(Array.head(options), (init) => Option.fromNullishOr(Option.getOrThrow(Option.fromNullishOr(init)).body)))
+      if (pathOf(body).path !== "workers:take") return request(url, ...options)
+      const call = take(body)
       const [offer] = call.args
       const steps = offer.steps.filter(({ step }) => !entrySteps.has(step))
       const args = [{ ...offer, steps, packageVersions: { [skillRefinement.name]: source.version } }]
-      return request(url, { ...init, body: JSON.stringify({ ...call, args }) })
-    }) as typeof fetch,
+      return request(url, { ...Object.assign({}, ...options), body: JSON.stringify({ ...call, args }) })
+    }, { preconnect: fetch.preconnect }),
   })
 }

@@ -57,7 +57,7 @@ test("comment answering registers the original worker and diagram without a styl
 
 test("only skill refinement uses review and a same-version registration preserves a running judge", async () => {
   const workflow = skillRefinement.name
-  expect(installed.filter(definition => definition.review).map(definition => definition.name)).toEqual([workflow])
+  expect(installed.filter(definition => "review" in definition).map(definition => definition.name)).toEqual([workflow])
   const t = convexTest(schema, {
     "./app/_generated/api.ts": async () => ({}),
     "./app/workflows.ts": async () => installation,

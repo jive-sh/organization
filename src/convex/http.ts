@@ -1,8 +1,9 @@
-import { componentsGeneric, httpRouter, makeFunctionReference } from "convex/server"
+import { componentsGeneric, httpRouter } from "convex/server"
 import { Option } from "effect"
 import { computeFunctions, CONNECTOR_DEFAULTS, connectorFunctions, installCiHttp, lockCallback, managedWorkerTokenHttp, ORGANIZATION_WORKER_JWKS_PATH, organizationWorkerJwks, workerHttp } from "jive-abstract-organization/app/index.js"
 import manifest from "../../package.json"
 import { connectors, organization } from "./installed"
+import { internalReference } from "./references"
 import { repositoryAccounts } from "./repositoryAccounts"
 import { access } from "./workers"
 
@@ -20,8 +21,13 @@ http.route({ path: "/worker/token", method: "POST", handler: managedWorkerTokenH
   organization,
   workflows: { work: ["skillRefinement"], intake: ["skillRefinement"] },
 }) })
-const worker = (name: string) => makeFunctionReference<any>(`workers:${name}`) as any
-const workerRoutes = workerHttp(access, { runAllowed: worker("runAllowed"), fileAllowed: worker("fileAllowed"), recordFile: worker("recordFile"), recordFeedback: worker("recordFeedback"), forgetFile: worker("forgetFile") })
+const workerRoutes = workerHttp(access, {
+  runAllowed: internalReference<"query">("workers:runAllowed"),
+  fileAllowed: internalReference<"query">("workers:fileAllowed"),
+  recordFile: internalReference<"mutation">("workers:recordFile"),
+  recordFeedback: internalReference<"mutation">("workers:recordFeedback"),
+  forgetFile: internalReference<"mutation">("workers:forgetFile"),
+})
 http.route({ path: "/worker/files", method: "POST", handler: workerRoutes.storeFile })
 http.route({ path: "/worker/files", method: "GET", handler: workerRoutes.readFile })
 http.route({ path: "/worker/feedback", method: "POST", handler: workerRoutes.addFeedback })

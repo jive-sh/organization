@@ -1,38 +1,46 @@
-import { workforceHooksValidator, type Workflow } from "@jive-sh/workflow-platform"
+import { workforceHooksValidator, type Workflow, type WorkflowPackage } from "@jive-sh/workflow-platform"
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js"
-import { componentsGeneric, internalMutationGeneric, makeFunctionReference } from "convex/server"
+import { internalMutationGeneric, type FunctionReturnType, type GenericDataModel, type MutationBuilder } from "convex/server"
 import { ConvexError, v } from "convex/values"
-import { Option } from "effect"
-import { canReadPending, compatibleInput } from "./skillRefinementUpgrade"
+import { Array, Equal, Option } from "effect"
+import { platformOf } from "./platform"
+import { internalReference } from "./references"
+import { canReadPending, compatibleInput, type Pending } from "./skillRefinementUpgrade"
 
-const component = componentsGeneric().skillRefinement!.workflows!
-const registered = component.get! as ComponentApi["workflows"]["get"]
-const counts = component.counts! as ComponentApi["workflows"]["counts"]
-const pendingForUpgrade = componentsGeneric().skillRefinement!.places!.pendingForUpgrade! as ComponentApi["places"]["pendingForUpgrade"]
-const registerDefinition = makeFunctionReference<"mutation">("workflows:registerDefinition")
+const internalMutation: MutationBuilder<GenericDataModel, "internal"> = internalMutationGeneric
+const platform = platformOf("skillRefinement")
+const registerDefinition = internalReference<"mutation">("workflows:registerDefinition")
+type Queued = FunctionReturnType<ComponentApi["workflows"]["counts"]>["lines"][number]
+
+const isSamePackage = (one: WorkflowPackage, other: WorkflowPackage) =>
+  one.name === other.name && one.version === other.version &&
+  Equal.equals(Option.fromUndefinedOr(one.repository), Option.fromUndefinedOr(other.repository))
+/** Whether `inputs` are all the tasks `queued` counts, each once. */
+const isWholeQueue = (inputs: ReadonlyArray<Pending>, queued: ReadonlyArray<Queued>) =>
+  new Set(inputs.map(input => input.task)).size === inputs.length &&
+  queued.every(row => inputs.filter(input => input.line === row.line).length === row.tasks)
 
 /** An upgrade can preserve waiting inputs. Running and interrupted work stays on its registered worker. */
 export function guardedRegistration(target: Pick<Workflow.WorkflowDefinition, "graph" | "package">) {
   const source = Option.getOrThrow(target.package)
   const entries = new Set(target.graph.lines.filter(line => "event" in line.from).map(line => line.id))
-  return internalMutationGeneric({
+  return internalMutation({
     args: { workflow: v.string(), hooks: workforceHooksValidator },
     returns: v.null(),
     handler: async (ctx, args) => {
       const { workflow } = args
       if (workflow === target.graph.name) {
-        const current = await ctx.runQuery(registered, { workflow })
-        if (current && (current.package?.name !== source.name || current.package.repository !== source.repository || current.package.version !== source.version)) {
+        const maybeCurrent = Option.fromNullOr(await ctx.runQuery(platform.workflows.get, { workflow }))
+        if (Option.isSome(maybeCurrent) && !Option.exists(Option.fromUndefinedOr(maybeCurrent.value.package), (registered) => isSamePackage(registered, source))) {
           // Interrupted flows also occupy a step, even when there is no running lease.
-          const { steps, lines } = await ctx.runQuery(counts, { workflow })
+          const { steps, lines } = await ctx.runQuery(platform.workflows.counts, { workflow })
           const queued = lines.filter(row => row.tasks > 0 && !entries.has(row.line))
           const occupied = steps.some(row => row.tasks > 0)
-          let compatible = queued.length === 0
-          if (!occupied && !compatible && canReadPending(current, source)) {
-            const inputs = await ctx.runQuery(pendingForUpgrade, { workflow, lines: queued.map(row => row.line) })
-            compatible = inputs !== null && new Set(inputs.map(input => input.task)).size === inputs.length &&
-              queued.every(row => inputs.filter(input => input.line === row.line).length === row.tasks) &&
-              inputs.every(input => compatibleInput(input, target.graph))
+          let compatible = Array.isArrayEmpty(queued)
+          if (!occupied && !compatible && canReadPending(maybeCurrent.value, source)) {
+            // None when the queue is too large to check in one transaction, or holds an interrupted flow.
+            const maybeInputs = Option.fromNullOr(await ctx.runQuery(platform.places.pendingForUpgrade, { workflow, lines: queued.map(row => row.line) }))
+            compatible = Option.exists(maybeInputs, (inputs) => isWholeQueue(inputs, queued) && inputs.every(input => compatibleInput(input, target.graph)))
           }
           if (occupied || !compatible) {
             throw new ConvexError({
@@ -44,7 +52,6 @@ export function guardedRegistration(target: Pick<Workflow.WorkflowDefinition, "g
       }
       // A nested mutation shares the reads above with registration, so a racing take or completion forces a retry.
       await ctx.runMutation(registerDefinition, args)
-      return null
     },
   })
 }
