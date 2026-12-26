@@ -20,7 +20,7 @@
         "jive-connector-github": "0.9.0",
         "jive-connector-jira": "0.3.0",
         "jive-connector-maple": "0.2.0",
-        "jive-connector-npm": "0.6.0",
+        "jive-connector-npm": "0.7.1",
         "jive-resource-provider-compute": "0.2.1",
       },
       "devDependencies": {
@@ -246,7 +246,7 @@
 
     "jive-connector-maple": ["jive-connector-maple@0.2.0", "", { "dependencies": { "effect": "4.2.2", "jive-abstract-connector": "0.14.0", "jive-resource-provider-observability": "0.2.0" }, "peerDependencies": { "convex": "^1.48.0" } }, "sha512-jFRq5aLJRrg9e84I0/YUeyl2/wHSxqcvHfvD37eW1oske8K+CC/v5IPRVnjtNDfHgXMXbiBfw9d/WdIB5eeY3A=="],
 
-    "jive-connector-npm": ["jive-connector-npm@0.6.0", "", { "dependencies": { "effect": "^4.0.0", "fflate": "^0.8.3", "jive-abstract-connector": "0.15.1", "jive-resource-provider-package-registry": "0.3.0", "jose": "6.2.18", "validate-npm-package-name": "8.0.0" }, "peerDependencies": { "convex": "^1.48.0" } }, "sha512-h3Z8H3vTJp4a6gEKZ2Gq65VK0VdDIRxjUaJBFB+LT7/JZ1BI4jMdwLpi0tNB1PnViJ9lA6gZf8+06TzZmHd5QQ=="],
+    "jive-connector-npm": ["jive-connector-npm@0.7.1", "", { "dependencies": { "effect": "^4.0.0", "fflate": "^0.8.3", "jive-abstract-connector": "0.15.1", "jive-resource-provider-package-registry": "0.3.0", "jose": "6.2.18", "validate-npm-package-name": "8.0.0" }, "peerDependencies": { "convex": "^1.48.0" } }, "sha512-SIcXAb0SRU5T4zgI0xX2xof6jL3J69BIbMrNdxY3ACwvBgXNZ8nVqpNZHZq8O9KggkCixSIh/wWdmNyEja12Bw=="],
 
     "jive-resource-provider-backend-host": ["jive-resource-provider-backend-host@0.2.0", "", { "dependencies": { "jive-abstract-resource-provider": "0.3.1" }, "peerDependencies": { "convex": "^1.48.0", "effect": "^4.0.0", "typescript": "^5.9.3" } }, "sha512-HsGp0a+HYGKa65WXtVdOngoWi50rb3kNZO5uzLTRhvZ0daTEs6ulzVkfmT2S4kZJTuIxHRgHQkDbay/b1J9CWg=="],
 

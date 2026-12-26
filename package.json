@@ -3,7 +3,7 @@
   "license": "MIT",
   "name": "jive-sh-organization",
   "description": "The jive-sh organization: its Convex server, which installs its connectors and workflows, deployed to the organization's Convex server on Jive.",
-  "version": "0.28.0",
+  "version": "0.28.1",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -22,7 +22,7 @@
     "jive-connector-github": "0.9.0",
     "jive-connector-jira": "0.3.0",
     "jive-connector-maple": "0.2.0",
-    "jive-connector-npm": "0.6.0",
+    "jive-connector-npm": "0.7.1",
     "jive-resource-provider-compute": "0.2.1"
   },
   "devDependencies": {
