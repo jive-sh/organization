@@ -98,7 +98,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
   0.4.0 until the organization binds the classifier required by later versions.
 - `connectors.ts` holds the organization's connection inventory (`connectors:connections`), the strictly internal
   deploy-time cross-resource setup runner (`connectors:runDeploySetup`, introduced in `jive-abstract-organization`
-  0.35.0), and the functions a job of
+  0.35.0), the strictly internal `connectors:removeResource` (`jive-abstract-organization` 0.57.0), with which the
+  deployment's admin removes one resource as the organization, such as unpublishing one npm package through
+  `packageRegistryNpm`'s `packages.remove`, and the functions a job of
   one of jive-sh's repositories, or a person Jive signed a token for, calls on its connectors (`connectors:call`,
   `connectors:issue`, an owner's `connectors:allow`). It also exports the generic CLI v2 connector surface introduced in
   `jive-abstract-organization` 0.34.0 (`connectors:discover`, `connectors:connect`, `connectors:pollConnect`,
