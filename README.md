@@ -151,10 +151,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
 - `jive.organization.name` in `package.json` names the Jive organization whose server this app is deployed to. Its
   deploy job gets the server's address and key from Jive, so the repository holds no secret for it. The deploy gives
   the server its `CONNECTION_KEY` once, sets the gate's GitHub owner from its own job, and checks that the gate
-  lets its own job in. The npm account remains connected in this deployment across deploys. At
-  `/ci/package-registry/provision`, a release uses the repository's pinned npm connection and existing publish grant.
-  The manifest's `npmProvisionOnUnprotectedRef` permits jive-sh repositories without branch protection to use this
-  operation from the signed shared deploy workflow on `main`.
+  lets its own job in. The npm account remains connected in this deployment across deploys.
 
 ## Compute check
 

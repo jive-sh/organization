@@ -73,6 +73,7 @@ function rollback(target: typeof deployed | typeof previous) {
     workerModelResources,
     components: componentsGeneric(),
     connectors: { organization, installed: [] },
+    otherUses: [],
   });
   return { ...functions, registerOne: guardedRegistration(target), registerDefinition: functions.registerOne };
 }

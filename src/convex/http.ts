@@ -1,6 +1,7 @@
 import { componentsGeneric, httpRouter } from "convex/server";
 import { Option } from "effect";
 import {
+  CI_HTTP_DEFAULTS,
   computeFunctions,
   CONNECTOR_DEFAULTS,
   connectorFunctions,
@@ -11,7 +12,6 @@ import {
   organizationWorkerJwks,
   workerHttp,
 } from "jive-abstract-organization/app/index.js";
-import manifest from "../../package.json";
 import { connectors, organization } from "./installed";
 import { internalReference } from "./references";
 import { repositoryAccounts } from "./repositoryAccounts";
@@ -33,15 +33,15 @@ const api = connectorFunctions({
   installed: connectors,
   components: componentsGeneric(),
   maybeRepositoryAccounts: Option.some(repositoryAccounts),
-  npmProvisionOnUnprotectedRef: manifest.jive.organization.npmProvisionOnUnprotectedRef,
 });
 // Deploy-only CI routes (pipelineJobOf) plus CLI v2 `/ci/connectors/discover` and `/ci/connectors/on` (pipelineJobOf or narrow pipelineCiJobOf).
 installCiHttp(http, {
+  ...CI_HTTP_DEFAULTS,
   organization,
   installed: connectors,
-  observeJob: repositoryAccounts.observeJob,
+  maybeObserveJob: Option.some(repositoryAccounts.observeJob),
   operations: { ...api.ci, ...compute.ci },
-  lockPreparation: lockCallback("dependencies"),
+  maybeLockPreparation: Option.some(lockCallback("dependencies")),
 });
 // The compute workers: the key their tokens are checked with, and their runs' files.
 http.route({ path: ORGANIZATION_WORKER_JWKS_PATH, method: "GET", handler: organizationWorkerJwks });
