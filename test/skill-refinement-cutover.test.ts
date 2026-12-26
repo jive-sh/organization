@@ -162,7 +162,7 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
       }),
     resource: (run: string, step: string, resource: string) => t.query(internal.workflows.resourceOfRun, { workflow, run, step, resource }),
     workerActivity: () => device.query(api.workflowView.activityRuntime, { workflow, asOf: Date.now() }),
-    unmanaged: () =>
+    unmanaged: (): Promise<unknown> =>
       t
         .withIdentity({
           issuer: "https://api.jive.sh",

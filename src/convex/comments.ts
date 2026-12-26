@@ -1,3 +1,4 @@
+import { Option } from "effect";
 import { workflowCommentFunctions } from "jive-abstract-organization/app/index.js";
 import { organization } from "./organization";
 import { internalReference } from "./references";
@@ -12,7 +13,7 @@ const encode = encodeURIComponent;
 export const comments = workflowCommentFunctions({
   organization,
   workflows: { createTask: internalReference<"mutation">("workflows:createTask"), workflow: internalReference<"query">("workflows:workflow") },
-  answeredBy: "commentAnswering",
+  maybeAnsweredBy: Option.some("commentAnswering"),
   linkOf: ({ organization, workflow, version, element, comment }) =>
     `https://jive.sh/organizations?name=${encode(organization)}&tab=workflows&workflow=${encode(workflow)}&version=${encode(version.kind === "current" ? "current" : version.ref)}&element=${encode(element)}&comment=${encode(comment)}`,
 });

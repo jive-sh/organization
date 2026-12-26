@@ -244,9 +244,9 @@ filesystem is `jive-compute-test/compute-check-temporary` on the test attachment
 ## Tests
 
 `bun run jive:cicd:audit` runs every `*.test.ts` with nothing but this repository: the workflow platform and the connectors run in the
-test process. It also type-checks, lints and checks the formatting of all TypeScript, through `jive-library cicd audit`
-([jive-abstract-library](https://github.com/jive-sh/jive-abstract-library#the-shared-lint-and-format-settings)): `null`,
-`undefined`, casts and values of type `any` fail it.
+test process. It also type-checks, lints and checks the formatting of all TypeScript, through `jive-organization cicd audit`
+([what it needs](https://github.com/jive-sh/jive-abstract-organization#what-the-audit-needs)): `null`, `undefined`, casts and values of
+type `any` fail it.
 
 `bun run test` runs the same tests, then `test/deploy.local.ts`, which the audit leaves out because it needs a Convex backend. It runs
 against the anonymous local deployment `convex dev` writes to `.env.local`, and refuses any other.

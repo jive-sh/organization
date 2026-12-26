@@ -44,29 +44,28 @@ jq -e '.name == "jive-sh-organization" and .jive.organization.name == "jive-sh" 
   .jive.cicd.deploy.sequentially == true' package.json >/dev/null
 
 phase=release
-# No preliminary filesystem-only package may authorize a cutover or a paid proof.
+# The run reads one connection and one pool: the ones the manifest binds the workers to.
 jq -e --arg c "$attachment" --arg p "$pool" '
-  .dependencies["@jive-sh/workflow-platform"] == "4.3.0" and
-  .dependencies["jive-abstract-organization"] == "0.57.0" and
-  .dependencies["jive-agentic-workflow-skill-refinement"] == "0.9.1" and
-  .dependencies["jive-agentic-workflow-command-doc-maintenance"] == "0.4.0" and
-  .dependencies["jive-agentic-workflow-comment-answering"] == "0.7.1" and
-  .dependencies["jive-agentic-workflow-compute-check"] == "0.5.0" and
-  .dependencies["jive-resource-provider-compute"] == "0.2.1" and
-  .dependencies["jive-connector-digitalocean"] == "0.5.0" and
   [.jive.organization.namedResources[] | select(.name == "computeCheckWorkers")] ==
     [{provider:"compute",type:"worker",name:"computeCheckWorkers",connection:$c,instance:$p}]' package.json >/dev/null
-for package in jive-connector-digitalocean jive-resource-provider-compute; do
-  dir=node_modules/$package
-  version=$(jq -er --arg p "$package" '.dependencies[$p]' package.json)
+# Each package this path runs is installed at the version its owner pins, so a stale install stops here. A package that
+# another one brings is in that one's own folder where the top level holds another version.
+pins=()
+for package in @jive-sh/workflow-platform jive-abstract-organization jive-connector-digitalocean jive-resource-provider-compute \
+  jive-agentic-workflow-{skill-refinement,command-doc-maintenance,comment-answering,compute-check}; do
+  pins+=("$package node_modules/$package package.json")
+done
+for brought in "jive-connector-digitalocean jive-abstract-connector" "jive-resource-provider-compute jive-abstract-resource-provider"; do
+  read -r owner package <<<"$brought"
+  dir=node_modules/$owner/node_modules/$package
+  [[ -d $dir ]] || dir=node_modules/$package
+  pins+=("$package $dir node_modules/$owner/package.json")
+done
+for pin in "${pins[@]}"; do
+  read -r package dir manifest <<<"$pin"
+  version=$(jq -er --arg p "$package" '.dependencies[$p]' "$manifest")
   jq -e --arg p "$package" --arg v "$version" '.name == $p and .version == $v' "$dir/package.json" >/dev/null
 done
-connector=node_modules/jive-connector-digitalocean/node_modules/jive-abstract-connector
-[[ -d $connector ]] || connector=node_modules/jive-abstract-connector
-jq -e '.name == "jive-abstract-connector" and .version == "0.14.0"' "$connector/package.json" >/dev/null
-provider=node_modules/jive-resource-provider-compute/node_modules/jive-abstract-resource-provider
-[[ -d $provider ]] || provider=node_modules/jive-abstract-resource-provider
-jq -e '.name == "jive-abstract-resource-provider" and .version == "0.3.1"' "$provider/package.json" >/dev/null
 
 # Suppress CLI diagnostics and summaries before any credential-bearing command.
 summary=$GITHUB_STEP_SUMMARY

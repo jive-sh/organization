@@ -1,5 +1,6 @@
 import { computeScope } from "./computeScope";
-import { workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js";
+import { Option } from "effect";
+import { WORKER_ACCESS_DEFAULTS, workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js";
 import { comments } from "./comments";
 import { organization, workerModelResources } from "./installed";
 import { internalReference } from "./references";
@@ -10,17 +11,18 @@ import { internalReference } from "./references";
  * `resourceCall` reaches the connector a run's declared resource is bound to, through `workflows:callResource`.
  */
 export const access: WorkerAccessInput = {
-  ...computeScope,
+  ...WORKER_ACCESS_DEFAULTS,
+  maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
   organization,
   module: "workers",
   workerModelResources,
   requirePackageVersionFor: ["skillRefinement"],
-  feedback: {
+  maybeFeedback: Option.some({
     workflow: "skillRefinement",
     fieldsOf: ({ item, machine, earlierTries }) => ({ item, machine, earlierTries }),
     textFile: "item.md",
     earlierTriesFile: "earlier-tries.md",
-  },
+  }),
   workflows: {
     take: internalReference<"mutation">("workflows:take"),
     complete: internalReference<"mutation">("computeProof:complete"),
@@ -31,7 +33,7 @@ export const access: WorkerAccessInput = {
     createTask: internalReference<"mutation">("workflows:createTask"),
     workflow: internalReference<"query">("workflows:workflow"),
     task: internalReference<"query">("workflows:task"),
-    callResource: internalReference<"action">("computeProof:callResource"),
+    maybeCallResource: Option.some(internalReference<"action">("computeProof:callResource")),
   },
 };
 

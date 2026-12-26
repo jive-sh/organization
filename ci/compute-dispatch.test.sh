@@ -68,7 +68,8 @@ done
   trap - EXIT
   mkdir -p "$work/repo/ci"
   cp package.json "$work/repo/"
-  for dir in node_modules/{jive-connector-digitalocean,jive-resource-provider-compute}; do
+  for dir in node_modules/{@jive-sh/workflow-platform,jive-abstract-organization,jive-connector-digitalocean,jive-resource-provider-compute} \
+    node_modules/jive-agentic-workflow-{skill-refinement,command-doc-maintenance,comment-answering,compute-check}; do
     mkdir -p "$work/repo/$dir"
     cp "$dir/package.json" "$work/repo/$dir/"
   done
@@ -83,7 +84,31 @@ done
   cd "$work/repo"
   stopped "$paid"
   stopped "$(jq -c '.inputs.compute_mode="proof-reserved"' <<<"$paid")"
-  stopped "$(jq -c '.inputs.compute_mode="readback"' <<<"$paid")" expect-stub
+  readback=$(jq -c '.inputs.compute_mode="readback"' <<<"$paid")
+  stopped "$readback" expect-stub
+  # An installed package of another version, under another name or not there at all stops it, whichever of them it is.
+  installed=0
+  while read -r manifest; do
+    cp "$manifest" "$work/installed.json"
+    for changed in '.version="0.0.1"' '.name="another"'; do
+      jq "$changed" "$work/installed.json" > "$manifest"
+      stopped "$readback"
+    done
+    rm "$manifest"
+    stopped "$readback"
+    cp "$work/installed.json" "$manifest"
+    installed=$((installed + 1))
+  done < <(find node_modules -name package.json | sort)
+  [[ $installed == 10 ]]
+  # So does a pin that isn't what is installed, and one that is no version but a range.
+  cp package.json "$work/package.json"
+  for changed in '.dependencies["jive-abstract-organization"]="0.0.1"' '.dependencies["jive-abstract-organization"] |= "^" + .' \
+    'del(.dependencies["jive-abstract-organization"])' '.jive.organization.namedResources=[]'; do
+    jq "$changed" "$work/package.json" > package.json
+    stopped "$readback"
+  done
+  cp "$work/package.json" package.json
+  stopped "$readback" expect-stub
 )
 
 # The selected row supplies the raw ID. A sibling on this team blocks even when expired.
