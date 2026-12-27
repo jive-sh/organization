@@ -115,6 +115,15 @@ test("members see numeric Skill refinement activity with 3,162 legacy step runs 
       }
     }
     setSystemTime(asOf - 60_000);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("organizationTeamMemberships", {
+        organization,
+        account: "member",
+        team: "engineering",
+        addedBy: "owner",
+        addedAt: Date.now(),
+      });
+    });
     const pending: string[] = [];
     for (let i = 0; i < 4; i++) {
       pending.push(await t.mutation(component.tasks.create, { workflow, fields: { item: String(i) } }));
