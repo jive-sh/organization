@@ -56,6 +56,15 @@ test("comment answering registers the original worker and diagram without a styl
     workflow,
     hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
   });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("organizationTeamMemberships", {
+      organization,
+      account: "member",
+      team: "engineering",
+      addedBy: "owner",
+      addedAt: Date.now(),
+    });
+  });
   const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" });
   const registered: unknown = await member.query(makeFunctionReference<"query">("workflowView:workflow"), { workflow });
   expect(at(registered, "package")).toEqual({
@@ -162,6 +171,15 @@ test("only skill refinement uses review and a same-version registration preserve
   const before = await Promise.all([read(first), read(second)]);
   await enable();
   expect(await Promise.all([read(first), read(second)])).toEqual(before);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("organizationTeamMemberships", {
+      organization,
+      account: "member",
+      team: "engineering",
+      addedBy: "owner",
+      addedAt: Date.now(),
+    });
+  });
   const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" });
   const registered = makeFunctionReference<"query">("workflowView:workflow");
   expect(skillRefinement.graph).toHaveProperty("title", "Skill refinement");
@@ -233,6 +251,15 @@ test("all six installed definitions retain their identities, labeled queues and 
       "./platform/worker.ts": async () => worker,
     });
   }
+  await t.run(async (ctx) => {
+    await ctx.db.insert("organizationTeamMemberships", {
+      organization,
+      account: "member",
+      team: "engineering",
+      addedBy: "owner",
+      addedAt: Date.now(),
+    });
+  });
   const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" });
   const graph = makeFunctionReference<"query">("workflowView:workflow");
   const activity = makeFunctionReference<"query">("workflowView:activityRuntime");

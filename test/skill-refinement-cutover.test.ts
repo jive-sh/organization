@@ -90,6 +90,17 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
   const before = direction === "upgrade" ? legacy : skillRefinement;
   await t.mutation(component.workflows.register, { graph: before.graph, package: Option.getOrThrow(before.package), hooks });
   await t.mutation(component.workflows.setBudgets, { workflow, budgets: { agents: 1, cpu: 1 } });
+  await t.run(async (ctx) => {
+    for (const account of ["member", "other"]) {
+      await ctx.db.insert("organizationTeamMemberships", {
+        organization,
+        account,
+        team: "engineering",
+        addedBy: "owner",
+        addedAt: Date.now(),
+      });
+    }
+  });
   const identity = {
     issuer,
     subject: "member",

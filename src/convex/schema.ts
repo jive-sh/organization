@@ -10,6 +10,7 @@ import {
   repositoryAccountTables,
   resourceTables,
   spendingLimitTables,
+  teamTables,
   workerTables,
   workflowAdmissionTables,
 } from "jive-abstract-organization/app/index.js";
@@ -102,4 +103,5 @@ export default defineSchema({
   ...spendingLimitTables,
   ...workflowAdmissionTables,
   ...keyTables,
+  ...teamTables,
 });

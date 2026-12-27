@@ -1,8 +1,9 @@
 import { componentsGeneric } from "convex/server";
 import { Option } from "effect";
-import { DEPENDENCY_DEFAULTS, dependencyFunctions } from "jive-abstract-organization/app/index.js";
+import { DEPENDENCY_DEFAULTS, dependencyFunctions, teamAuth } from "jive-abstract-organization/app/index.js";
 import manifest from "../../package.json";
 import { connectors, organization } from "./installed";
+import { organizationDefinition } from "./organizationDefinition";
 import { repositoryAccounts } from "./repositoryAccounts";
 import { findSourceHead } from "./sourceHead";
 
@@ -14,6 +15,7 @@ import { findSourceHead } from "./sourceHead";
 export const { add, additions, recordAddition, bindLockRun, readLockRun, clearLockRun, acceptLockResult, proveLockPreparation, installAvailability } =
   dependencyFunctions({
     ...DEPENDENCY_DEFAULTS,
+    ...teamAuth(organizationDefinition.policy),
     organization,
     connectors,
     components: componentsGeneric(),

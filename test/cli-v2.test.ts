@@ -27,6 +27,7 @@ import http from "../src/convex/http";
 import { organization } from "../src/convex/organization";
 import * as repositoryAccounts from "../src/convex/repositoryAccounts";
 import schema from "../src/convex/schema";
+import * as teams from "../src/convex/teams";
 import { at, NOTHING } from "./answers";
 
 const GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
@@ -246,6 +247,7 @@ function makeFixture({ pendingAdditions }: { readonly pendingAdditions: Readonly
     "./app/_generated/api.ts": async () => ({}),
     "./app/connectors.ts": async () => connectors,
     "./app/repositoryAccounts.ts": async () => repositoryAccounts,
+    "./app/teams.ts": async () => teams,
     "./app/http.ts": async () => ({ default: http }),
     "./app/dependencies.ts": async () => ({
       additions: queryGeneric({
@@ -376,6 +378,9 @@ test("CLI v2 auth gates: unauthenticated and wrong-org refused; members can disc
   expect(await otherOrgOwner.query(makeFunctionReference<"query">("connectors:discover"), {})).toMatchObject({ status: "refused" });
   expect(await otherOrgOwner.action(makeFunctionReference<"action">("connectors:connect"), { connector: "maple" })).toMatchObject({ status: "refused" });
 
+  // Assign member-1 to the engineering team so they can read connectors without managing them.
+  await owner.mutation(makeFunctionReference<"mutation">("teams:setMemberTeams"), { account: "member-1", teams: ["engineering"] });
+
   // Member can discover (canManage: false) but cannot connect/disconnect/set defaults/bindings.
   const memberDiscover = await member.query(makeFunctionReference<"query">("connectors:discover"), {});
   expect(memberDiscover).toMatchObject({ status: "discovered", organization, canManage: false });
@@ -447,6 +452,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
   const { t, metricCalls } = makeFixture();
   const owner = t.withIdentity({ issuer: WORKER_ISSUER, subject: "owner-1", organization, role: "owner" });
   const member = t.withIdentity({ issuer: WORKER_ISSUER, subject: "member-1", organization, role: "member" });
+  await owner.mutation(makeFunctionReference<"mutation">("teams:setMemberTeams"), { account: "member-1", teams: ["engineering"] });
 
   // Connect default maple account via device-code flow.
   const startedDefault = await owner.action(makeFunctionReference<"action">("connectors:connect"), { connector: "maple" });

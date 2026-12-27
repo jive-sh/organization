@@ -466,7 +466,7 @@ test("the trusted launch row prevents a writable worker from directly taking the
   const assignment = Option.getOrThrow(Option.fromUndefinedOr(row.assignment));
   const { worker } = row;
   expect(assignment.machine.filesystems).toMatchObject([{ filesystem: share, path: "/mnt/compute-check" }]);
-  expect(assignment).toMatchObject({ identity: expect.any(String) });
+  expect({ ...assignment }).toMatchObject({ identity: expect.any(String) });
   const writable = {
     ...assignment,
     machine: { ...assignment.machine, filesystems: assignment.machine.filesystems.map((mount) => ({ ...mount, readOnly: false })) },

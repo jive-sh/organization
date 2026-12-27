@@ -24,6 +24,7 @@ import * as keys from "../src/convex/keys";
 import * as npmTrust from "../src/convex/npmTrust";
 import { organization } from "../src/convex/organization";
 import schema from "../src/convex/schema";
+import * as teams from "../src/convex/teams";
 import { at, NOTHING, recordOf } from "./answers";
 
 const makeConnectionKey = (version = 1): string => `${version}:${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")}`;
@@ -133,6 +134,7 @@ function makeFixture(
     "./app/keys.ts": async () => keys,
     "./app/connectors.ts": async () => connectors,
     "./app/npmTrust.ts": async () => npmTrust,
+    "./app/teams.ts": async () => teams,
   });
   t.registerComponent("packageRegistryNpm", npm.schema, npm.modules);
   for (const mount of ["github", "backendHostConvex", "taskBoardJira", "cloudflare", "computeDigitalOcean", "maple"]) {
@@ -246,6 +248,7 @@ test("an owner completes npm's setup step once npm accepts the organization's pa
     const t = makeFixture(await realNpmComponent());
     const owner = t.withIdentity({ issuer: WORKER_ISSUER, subject: "owner-1", organization, role: "owner" });
     const member = t.withIdentity({ issuer: WORKER_ISSUER, subject: "member-1", organization, role: "member" });
+    await owner.mutation(makeFunctionReference<"mutation">("teams:setMemberTeams"), { account: "member-1", teams: ["engineering"] });
     const account = async () => {
       const { categories } = Schema.decodeUnknownSync(Groups)(await member.query(makeFunctionReference<"query">("connectors:groups"), {}));
       const { connections } = Option.getOrThrow(

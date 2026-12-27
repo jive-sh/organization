@@ -1,7 +1,8 @@
 import { componentsGeneric } from "convex/server";
 import { Option } from "effect";
-import { CONNECTOR_DEFAULTS, connectorFunctions } from "jive-abstract-organization/app/index.js";
+import { CONNECTOR_DEFAULTS, connectorFunctions, teamAuth } from "jive-abstract-organization/app/index.js";
 import { connectors, organization } from "./installed";
+import { organizationDefinition } from "./organizationDefinition";
 import { repositoryAccounts } from "./repositoryAccounts";
 
 /**
@@ -56,6 +57,7 @@ export const {
   _clearPendingConnect,
 } = connectorFunctions({
   ...CONNECTOR_DEFAULTS,
+  ...teamAuth(organizationDefinition.policy),
   organization,
   installed: connectors,
   maybeRepositoryAccounts: Option.some(repositoryAccounts),
