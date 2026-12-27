@@ -187,6 +187,26 @@ const accepts = async (assertion: (typeof Login.Type)["webAuthnAssertion"]) => {
     rawSignature(fromUrl(assertion.response.signature)).buffer,
   );
 };
+const originalFetch = globalThis.fetch;
+/** Routes `https://www.npmjs.com` requests to the loopback npm fixture while `run` executes. */
+const withNpmSite = async <A>(targetOrigin: string, run: () => Promise<A>): Promise<A> => {
+  globalThis.fetch = Object.assign(
+    async (...[input, ...init]: Parameters<typeof fetch>) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.origin === `https://${NPM_SITE}`) {
+        const target = new URL(`${url.pathname}${url.search}`, targetOrigin);
+        return await originalFetch(input instanceof Request ? new Request(target, input) : target, ...init);
+      }
+      return await originalFetch(input, ...init);
+    },
+    { preconnect: originalFetch.preconnect },
+  );
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+};
 beforeAll(() => {
   npmServer = Bun.serve({
     hostname: "127.0.0.1",
@@ -197,7 +217,7 @@ beforeAll(() => {
       if (pathname === "/-/whoami") return Response.json({ username: "jive-bot" });
       if (pathname === "/-/user/jive-bot/package") return Response.json({ "@jive-sh/jive": "write" });
       if (pathname === "/-/package/@jive-sh%2fjive/trust")
-        return Response.json({ authUrl: `${origin}/auth/cli/1`, doneUrl: `${origin}/-/v1/done?authId=1` }, { status: 401 });
+        return Response.json({ authUrl: `https://${NPM_SITE}/auth/cli/1`, doneUrl: `${origin}/-/v1/done?authId=1` }, { status: 401 });
       if (pathname === "/auth/cli/1") {
         const allowCredentials = Option.toArray(npm.maybeRegistered).map(({ credentialId }) => ({ type: "public-key", id: credentialId }));
         return new Response(
@@ -277,7 +297,9 @@ test("an owner completes npm's setup step once npm accepts the organization's pa
     });
     const connectionId = `packageRegistryNpm:${connected.connection}`;
     const complete = (person: typeof owner) =>
-      person.action(makeFunctionReference<"action">("connectors:completeSetupStep"), { connectionId, step: "passkey" });
+      withNpmSite(npmServer.url.origin, () =>
+        person.action(makeFunctionReference<"action">("connectors:completeSetupStep"), { connectionId, step: "passkey" }),
+      );
     const incomplete = { _tag: "SetupIncomplete", missing: ["passkey"] };
     const listed = await account();
     expect(listed).toMatchObject({
