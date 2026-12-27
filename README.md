@@ -176,6 +176,41 @@ The previous installation used the launcher only for `computeCheck`. `skillRefin
 workers. Its intake and worker token routes remain unchanged. `commandDocMaintenance`,
 `commandDocMaintenanceHourly` and `commentAnswering` have no machine declaration.
 
+### Run one computeCheck task
+
+Dispatch the pipeline on `main` with `compute_mode` set to `check`, `compute_head` set to the full SHA of
+`main`'s head, and `compute_approval` set to `jive-compute-test`. Leave `package`, `version` and `expected_head`
+empty:
+
+```sh
+gh workflow run pipeline.yml --repo jive-sh/organization --ref main \
+  -f compute_mode=check -f compute_head="$(gh api repos/jive-sh/organization/commits/main --jq .sha)" \
+  -f compute_approval=jive-compute-test
+```
+
+The run deploys nothing. A push never reaches this mode, because a push deploys before any input is read. The run
+makes every check `readback` makes, then runs `readback` itself, and stops if the readback fails. If the queue is
+empty and no `jive-compute-test` machine is live or awaiting removal (`ci/compute-quiescence.sh --require-idle`),
+`ci/compute-check-task.sh` calls `workflows:createTask` for `computeCheck` with `requestedBy` set to
+`<run id>-<attempt>`. The launcher then starts a machine for the task on one of its wakes. The run waits up to 30
+minutes for three things: the task to end, `computeCheck › onMachine` to fail, or a launch to end
+`not started: <reason>`. It then waits for the launcher to end the launch and for the connector to record that
+the machine was removed.
+
+The run's last JSON line before the idle check gives the following:
+- `outcome`: the task's end state (`checked`), `stepFailed`, `notStarted` or `notEndedInTime`.
+- `seconds`: the time until the launch, until the step started, on the machine, until removal, and in total.
+- `launches`: each launch's result, in the launcher's words. A failed DigitalOcean sign-in renewal reads
+  `not started: refreshing the sign-in failed: …`.
+- `step`: the step's end state, error and note.
+- `removal`: whether the connector created the machine, whether it removed it, and DigitalOcean's `failure`,
+  if any.
+- `signIn`: the status of the DigitalOcean connection (`Connected`, `SignInExpired` or `SetupIncomplete`).
+
+The run succeeds only when the task ends `checked`, its machine is removed and the pool is idle again. After a
+launch that never reached a machine, the task stays queued, and the launcher retries it on each wake. It runs
+once the connection works again.
+
 ### Upgrade without overlapping launchers
 
 1. Run the two package audits in GitHub CI with the same candidate packages. The organization audit includes

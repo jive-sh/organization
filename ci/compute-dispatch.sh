@@ -20,7 +20,7 @@ case "$mode" in
   normal)
     jq -e 'all(to_entries[]; .key == "compute_mode" or (.value == ""))' <<<"$inputs" >/dev/null
     exec jive-organization cicd deploy ;;
-  readback) ;;
+  readback|check) ;;
   *) exit 1 ;;
 esac
 
@@ -108,3 +108,7 @@ verifyProofAttachment >/dev/null
 phase=readback
 export GITHUB_STEP_SUMMARY="$summary"
 bash ci/compute-readback.sh | tee -a "$summary"
+[[ $mode == check ]] || exit 0
+# Only a passing readback reaches the task. A push never gets here: it deploys at the top.
+phase=check
+bash ci/compute-check-task.sh | tee -a "$summary"
