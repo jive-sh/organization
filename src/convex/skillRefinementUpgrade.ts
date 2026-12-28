@@ -25,14 +25,20 @@ const routes = [
 const isRelease = (one: WorkflowPackage, version: string) =>
   one.name === name && Option.contains(Option.fromUndefinedOr(one.repository), repository) && one.version === version;
 
+const COMPATIBLE_REGISTERED: ReadonlyArray<readonly [string, string]> = [
+  ["0.8.0", "eb7880a6"],
+  ["0.9.1", "6a966b81"],
+  ["0.9.2", "6a966b81"],
+];
+
 export function canReadPending(
   current: Pick<NonNullable<FunctionReturnType<ComponentApi["workflows"]["get"]>>, "package" | "version">,
   target: WorkflowPackage,
 ) {
   return (
-    Option.exists(Option.fromUndefinedOr(current.package), (registered) => isRelease(registered, "0.8.0")) &&
-    current.version === "eb7880a6" &&
-    isRelease(target, "0.9.1")
+    Option.exists(Option.fromUndefinedOr(current.package), (registered) =>
+      COMPATIBLE_REGISTERED.some(([version, graphVersion]) => isRelease(registered, version) && current.version === graphVersion),
+    ) && isRelease(target, "0.10.0")
   );
 }
 

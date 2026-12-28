@@ -69,7 +69,7 @@ const register: ComponentRegistration<ComponentApi> = (t, name) =>
 function rollback(target: typeof deployed | typeof previous) {
   const functions = workflowFunctions({
     workflowNames: [workflow],
-    workflows: [target],
+    workflows: [{ ...target, maybeReview: Option.none(), runnableSteps: {} }],
     workerModelResources,
     components: componentsGeneric(),
     connectors: { organization, installed: [] },
@@ -577,7 +577,7 @@ function pendingInput(step: string, endState: string, next: string, index: numbe
   };
 }
 
-test("registering 0.9.1 leaves all 87 compatible 0.8 queue entries in place, including delayed retries", async () => {
+test("registering 0.10.0 leaves all 87 compatible 0.8 queue entries in place, including delayed retries", async () => {
   const f = await fixture();
   expect(await f.registered()).toMatchObject({ version: "eb7880a6" });
   await f.t.mutation(f.component.workflows.setPaused, { workflow, paused: true });

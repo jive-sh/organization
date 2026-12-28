@@ -58,6 +58,7 @@ const workerRoutes = workerHttp(access, {
   fileAllowed: internalReference<"query">("workers:fileAllowed"),
   recordFile: internalReference<"mutation">("workers:recordFile"),
   recordFeedback: internalReference<"mutation">("workers:recordFeedback"),
+  retractFeedback: internalReference<"mutation">("workers:retractFeedback"),
   forgetFile: internalReference<"mutation">("workers:forgetFile"),
 });
 http.route({ path: "/worker/files", method: "POST", handler: workerRoutes.storeFile });

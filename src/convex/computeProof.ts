@@ -482,9 +482,9 @@ async function exactRun({ ctx, proof, run, step }: { ctx: GenericQueryCtx<Model>
     !(await computeTakeAllowed({
       db: ctx.db,
       device: lease.device,
-      workerScopedPool: pool,
+      maybeWorkerScopedPool: Option.some(pool),
       definition: maybeProofDefinition.value,
-      registered: maybeRegistered.value,
+      maybeRegistered,
       steps: [{ workflow, step }],
       requirements: [
         {

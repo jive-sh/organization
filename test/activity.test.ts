@@ -75,6 +75,14 @@ const history = mutation({
         endedAt,
       });
     }
+    // Simulate pre-5.6.0 state before placeCounts existed so registerOne backfills atomically.
+    const maybeState = Option.fromNullOr(
+      await ctx.db
+        .query("placeCountState")
+        .withIndex("by_workflow", (q) => q.eq("workflow", workflow))
+        .unique(),
+    );
+    if (Option.isSome(maybeState)) await ctx.db.delete(maybeState.value._id);
   },
 });
 

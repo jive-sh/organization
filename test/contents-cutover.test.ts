@@ -9,6 +9,7 @@ import platformSchema from "@jive-sh/workflow-platform/component/schema.ts";
 import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts";
 import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts";
 import { workflows as previous } from "../.files/legacy/docs03/generated/workflows";
+import manifest from "../package.json";
 import schema from "../src/convex/schema";
 import * as installation from "../src/convex/workflows";
 
@@ -49,6 +50,14 @@ const pendingTurn = mutation({
     for (const entryIndex of projects.keys()) {
       await ctx.db.insert("subWorkflowTasks", { workflow: child, flow, entryIndex });
     }
+    // Simulate pre-5.6.0 state before placeCounts existed so registerOne backfills atomically.
+    const maybeState = Option.fromNullOr(
+      await ctx.db
+        .query("placeCountState")
+        .withIndex("by_workflow", (q) => q.eq("workflow", hourly))
+        .unique(),
+    );
+    if (Option.isSome(maybeState)) await ctx.db.delete(maybeState.value._id);
     return { workflow: hourly, task, flow, step: child };
   },
 });
@@ -73,7 +82,7 @@ const register: ComponentRegistration<Platform> = (t, name) =>
     "./platform/tasks.ts": async () => tasks,
   });
 
-test("Contents 0.4 preserves a 0.3 hourly run, its four child identities and their queue order", async () => {
+test("Contents 0.6 preserves a 0.3 hourly run, its four child identities and their queue order", async () => {
   const app = defineTestApp({ schema, components: { [child]: { register }, [hourly]: { register } } });
   const { internal, createTest } = app.defineModules({ workflows: installation });
   const t = createTest({ transactionLimits: true });
@@ -104,7 +113,7 @@ test("Contents 0.4 preserves a 0.3 hourly run, its four child identities and the
     await t.mutation(internal.workflows.registerOne, { workflow, hooks });
     const component = app.components[workflow];
     const registered = Option.getOrThrow(Option.fromNullOr(await t.query(component.workflows.get, { workflow })));
-    expect(registered).toMatchObject({ package: { version: "0.4.0" } });
+    expect(registered).toMatchObject({ package: { version: manifest.dependencies["jive-agentic-workflow-command-doc-maintenance"] } });
     expect(await snapshot()).toEqual(before);
   }
   const waiting = await t.query(tabs.workflows.counts, { workflow: child });

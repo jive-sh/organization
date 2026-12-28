@@ -15,7 +15,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
     calls, `workers.ts` what the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
     task of `commentAnswering` in the same transaction. Its steps run on no worker yet, so its tasks wait at Decide.
-  - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.9.1) has three triggers. It accepts a
+  - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.10.0) has three triggers. It accepts a
     feedback item a member's machine adds (`workers.ts`), a request to run an item again, and a 5-minute timer whose
     Requeue due step sends parked items back. The package orders the writer and decision models. On each
     claim the member's machine reports which exact models and subscriptions it can use. The first available
@@ -28,10 +28,10 @@ or the organization runs it (self-hosted), as the organization chose when it was
     page. Since 0.14.0 a step Claude or Jev could not do fails its run as an outside failure: `workers:fail` passes the
     worker's `outside` on (jive-abstract-organization 0.26.0), and workflow platform 2.5.0 counts it as no try and keeps
     the item's place in its queue until the service's reset.
-    Deploy the organization before starting a 0.9.1 worker. Each `workers:take` checks
+    Deploy the organization before starting a 0.10.0 worker. Each `workers:take` checks
     `packageVersions.skillRefinement` against the registered package. Feedback, rerun requests and timer turns
-    can wait through a change of version. For the deployed 0.8.0 graph (`eb7880a6`) only, registration of
-    0.9.1 also accepts first-round entries from Classify to Draft, Draft to Choose or back to Draft,
+    can wait through a change of version. For the deployed 0.8.0 graph (`eb7880a6`) and 0.9.1/0.9.2 graph (`6a966b81`), registration of
+    0.10.0 also accepts first-round entries from Classify to Draft, Draft to Choose or back to Draft,
     Choose to Retire, Retire to A/B and A/B to Judge. It checks each task's fields and file references in
     the registration transaction. The worker checks the saved file contents against their hashes on replay.
     A missing input, an unknown queue, a running or interrupted step, or a queue too large to check stops
@@ -44,9 +44,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
     registration and claim checks. The old package requires its own compatible workflow platform.
     `bun run prepare:legacy` stages unchanged Skill refinement 0.7.0 and 0.8.0 and Contents 0.3.0 sources
     on platform 2.7.1 for CI and recovery. They are the dependencies of `ci/legacy`, a package with a lock of its own,
-    because Add connector and Add workflow need plain versions in `package.json`. Installed workflows and Convex components use platform 4.3.0.
+    because Add connector and Add workflow need plain versions in `package.json`. Installed workflows and Convex components use platform 5.6.0.
     Only Judge uses Convex State Machines. The diagram routes `draftAgain` to Draft, `winner` to Install and
-    `noWinner` and `failed` to their respective end states. To disable review only, remove `review` from this definition in
+    `noWinner` and `failed` to their respective end states. To disable review only, set `maybeReview: Option.none()` on this definition in
     `src/convex/installedWorkflows.ts` and redeploy with the same platform version. Existing runs can finish and
     queued items keep their places. Keep the schema installed while earlier decisions remain in retention.
     `installed.ts` lists the workflows' names only, each package's from its `<package>/workflow-names`, a module that

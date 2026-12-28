@@ -37,7 +37,7 @@ export const workflows = [
   withoutStyleJudge(commentAnswering.graph),
   {
     ...fromInstalledPackage(skillRefinement, "jive-agentic-workflow-skill-refinement", "https://github.com/jive-sh/jive-agentic-workflow-skill-refinement"),
-    review: { step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" },
+    maybeReview: Option.some({ step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" }),
   },
   fromInstalledPackage(
     commandDocMaintenance,

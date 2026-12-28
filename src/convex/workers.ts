@@ -22,6 +22,7 @@ export const access: WorkerAccessInput = {
     fieldsOf: ({ item, machine, earlierTries }) => ({ item, machine, earlierTries }),
     textFile: "item.md",
     earlierTriesFile: "earlier-tries.md",
+    maybeRetraction: Option.none(),
   }),
   workflows: {
     take: internalReference<"mutation">("workflows:take"),
@@ -34,11 +35,25 @@ export const access: WorkerAccessInput = {
     workflow: internalReference<"query">("workflows:workflow"),
     task: internalReference<"query">("workflows:task"),
     maybeCallResource: Option.some(internalReference<"action">("computeProof:callResource")),
+    maybeWithdrawTask: Option.none(),
   },
 };
 
-export const { take, complete, fail, heartbeat, findTasks, budgets, resourceCall, runAllowed, fileAllowed, recordFile, recordFeedback, forgetFile } =
-  workerFunctions(access);
+export const {
+  take,
+  complete,
+  fail,
+  heartbeat,
+  findTasks,
+  budgets,
+  resourceCall,
+  runAllowed,
+  fileAllowed,
+  recordFile,
+  recordFeedback,
+  retractFeedback,
+  forgetFile,
+} = workerFunctions(access);
 
 /** The comment calls of `WorkflowComments`, for the runs of `commentAnswering` whose step lists it. */
 export const { commentGet, commentReact, commentReply, commentEdit } = comments;

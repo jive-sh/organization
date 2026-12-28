@@ -24,7 +24,7 @@ export const {
   settle,
   launched,
 } = computeLauncherFunctions({
-  ...computeScope,
+  maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
   organization,
   module: "computeLauncher",
   mount: "computeDigitalOcean",
