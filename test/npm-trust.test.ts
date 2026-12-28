@@ -148,7 +148,7 @@ describe("a deploy's enrolment", () => {
     expect(await t.mutation(sync, { privateTargets: [hidden] })).toEqual({ packages: all.length, added: all.length });
     expect(granted).toEqual([{ connection: "one", targets: all }]);
     await t.mutation(sync, { privateTargets: [hidden] });
-    expect(await t.run((ctx) => ctx.db.query("npmTrustPrivateTargets").collect())).toMatchObject([hidden]);
+    expect(await t.run((ctx) => ctx.db.query("npmTrustPrivateTargets").withIndex("by_creation_time").take(256))).toMatchObject([hidden]);
     expect(await names("one")).toEqual([...ALL, hidden.packageName]);
   });
 
@@ -192,6 +192,6 @@ describe("a deploy's enrolment", () => {
     const { t } = fixture();
     await t.mutation(sync, { privateTargets: [hidden] });
     await expect(t.mutation(sync, { privateTargets: [changed] })).rejects.toThrow("private npm trust target's binding changed");
-    expect(await t.run((ctx) => ctx.db.query("npmTrustPrivateTargets").collect())).toMatchObject([hidden]);
+    expect(await t.run((ctx) => ctx.db.query("npmTrustPrivateTargets").withIndex("by_creation_time").take(256))).toMatchObject([hidden]);
   });
 });

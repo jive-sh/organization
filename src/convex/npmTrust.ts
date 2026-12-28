@@ -68,7 +68,9 @@ async function candidates(ctx: GenericQueryCtx<GenericDataModel>, connection: st
   const accounts = await ctx.runQuery(npm.connection.forOrganization, { organization });
   if (!accounts.some((account) => account.connection === connection)) return [];
   const observed = await repositoryAccounts.list(ctx, mount);
-  const privateTargets = (await ctx.db.query("npmTrustPrivateTargets").collect()).map((stored): Target => readPrivateTarget(stored));
+  const privateTargets = (await ctx.db.query("npmTrustPrivateTargets").withIndex("by_creation_time").take(512)).map((stored): Target =>
+    readPrivateTarget(stored),
+  );
   const targets = [...audited, ...privateTargets].filter((target) => {
     const maybeLive = Array.findFirst(observed, ({ id }) => id === target.repositoryId);
     if (Option.exists(maybeLive, (live) => isRenamed(live, target))) return false;

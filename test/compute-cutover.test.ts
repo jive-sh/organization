@@ -51,7 +51,8 @@ const other = { ...plan, fixture: "proof-123456789abcdef0123456789abcdef0", job:
 withWorkerSigning();
 
 /** The one row of a table. */
-const onlyRow = (t: Fixture, table: "computeProofs" | "computeLaunches"): Promise<unknown> => t.run((ctx) => ctx.db.query(table).unique());
+const onlyRow = (t: Fixture, table: "computeProofs" | "computeLaunches"): Promise<unknown> =>
+  t.run((ctx) => ctx.db.query(table).withIndex("by_creation_time").unique());
 /** What a workflow's `resource` is bound to. */
 const bindingOf = async (t: Fixture, name: string, workflowName: string = workflow) =>
   Option.getOrThrow(
@@ -193,8 +194,8 @@ test("normal requests still launch without storage after a lost proof submission
   await expect(t.mutation(finish, { ...owner, preserved: reservedShareId })).rejects.toThrow("reservation cleanup");
   await expect(t.mutation(begin, other)).rejects.toThrow("previous proof");
   await t.mutation(claim, { workflow });
-  expect(await t.run((ctx) => ctx.db.query("computeLaunches").collect())).toEqual([]);
-  expect(await t.run((ctx) => ctx.db.query("resourceBindings").collect())).toMatchObject([
+  expect(await t.run((ctx) => ctx.db.query("computeLaunches").withIndex("by_creation_time").take(256))).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.query("resourceBindings").withIndex("by_creation_time").take(256))).toMatchObject([
     { workflow: "computeCheck", resource: "machines", instance: pool },
     { workflow, resource: "machines", instance: pool },
   ]);
@@ -203,7 +204,7 @@ test("normal requests still launch without storage after a lost proof submission
   const task = await t.mutation(makeFunctionReference<"mutation">("workflows:createTask"), request);
   await t.mutation(claim, { workflow: "computeCheck" });
   await t.finishAllScheduledFunctions(() => {});
-  const row = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computeLaunches").unique())));
+  const row = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computeLaunches").withIndex("by_creation_time").unique())));
   expect(Option.getOrThrow(Option.fromUndefinedOr(row.assignment)).machine.filesystems).toEqual([]);
   expect(t.lifecycle).toEqual(["createBound " + row.worker]);
   const device = "compute:" + row.worker;
@@ -269,7 +270,7 @@ test.each([{ outcome: "checked" }, { outcome: "partial seed" }, { outcome: "fail
     const callsBeforeRebind = t.lifecycle.length;
     await t.run((ctx) => ctx.db.patch(binding._id, replacement));
     await expect(seed.signed.action(resourceCall, { ...place, run: seed.run })).rejects.toThrow("pinned proof bindings");
-    const proof = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computeProofs").unique())));
+    const proof = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computeProofs").withIndex("by_creation_time").unique())));
     await t.run((ctx) => ctx.db.patch(proof._id, { share: { ...submission.share, status: "found", ready: true, shareId: createdShareId } }));
     await expect(seed.signed.action(resourceCall, { ...place, run: seed.run })).rejects.toThrow("launch assignment no longer matches");
     expect(t.lifecycle).toHaveLength(callsBeforeRebind);
@@ -444,7 +445,7 @@ test("the normal workflow cannot start during preparation or substitute another 
   const normal = platformOf("computeCheck");
   await t.mutation(normal.workflows.register, { ...registration, graph: computeCheck.graph });
   await t.mutation(normal.tasks.create, { workflow: "computeCheck", event: "request", fields: {} });
-  const state = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computePreparation").unique())));
+  const state = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computePreparation").withIndex("by_creation_time").unique())));
   await t.run((ctx) => ctx.db.patch(state._id, { active: false }));
   await expect(t.mutation(claim, { workflow: "computeCheck" })).rejects.toThrow("not active");
   const binding = await bindingOf(t, "machines", "computeCheck");
@@ -453,7 +454,7 @@ test("the normal workflow cannot start during preparation or substitute another 
     await ctx.db.patch(binding._id, { connection: "computeDigitalOcean:missing" });
   });
   await t.mutation(claim, { workflow: "computeCheck" });
-  expect(await t.run((ctx) => ctx.db.query("computeLaunches").collect())).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.query("computeLaunches").withIndex("by_creation_time").take(256))).toEqual([]);
 });
 
 test("the trusted launch row prevents a writable worker from directly taking the read-only step", async () => {
@@ -462,7 +463,7 @@ test("the trusted launch row prevents a writable worker from directly taking the
   const task = await t.mutation(component.tasks.create, { workflow, event: "request", fields: { fixture: "proof-0123456789abcdef0123456789abcdef" } });
   await t.mutation(claim, { workflow });
   await t.finishAllScheduledFunctions(() => {});
-  const row = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computeLaunches").unique())));
+  const row = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computeLaunches").withIndex("by_creation_time").unique())));
   const assignment = Option.getOrThrow(Option.fromUndefinedOr(row.assignment));
   const { worker } = row;
   expect(assignment.machine.filesystems).toMatchObject([{ filesystem: share, path: "/mnt/compute-check" }]);
@@ -523,7 +524,7 @@ test("the installed launcher migrates the stored owner before activation and fai
     }),
   });
   const prepare = makeFunctionReference<"mutation">("computeLauncher:prepare");
-  const active = (): Promise<unknown> => t.run((ctx) => ctx.db.query("computePreparation").unique());
+  const active = (): Promise<unknown> => t.run((ctx) => ctx.db.query("computePreparation").withIndex("by_creation_time").unique());
   const binding = await t.run((ctx) =>
     ctx.db.insert("resourceBindings", {
       workflow,
@@ -560,7 +561,7 @@ test("the installed launcher migrates the stored owner before activation and fai
   });
   const scheduled = () =>
     t.run(async (ctx) => {
-      const jobs = await ctx.db.system.query("_scheduled_functions").collect();
+      const jobs = await ctx.db.system.query("_scheduled_functions").withIndex("by_creation_time").take(256);
       return jobs.filter((job) => job.name === "computeLauncher:wake" && job.state.kind === "pending");
     });
   expect(await scheduled()).toEqual([]);
@@ -570,7 +571,7 @@ test("the installed launcher migrates the stored owner before activation and fai
   const pending = await scheduled();
   expect(pending).toHaveLength(1);
   const wake = Option.getOrThrow(Array.head(pending));
-  expect(await t.run((ctx) => ctx.db.query("computeSchedules").collect())).toMatchObject([
+  expect(await t.run((ctx) => ctx.db.query("computeSchedules").withIndex("by_creation_time").take(256))).toMatchObject([
     {
       module: "computeLauncher",
       job: wake._id,
@@ -579,9 +580,9 @@ test("the installed launcher migrates the stored owner before activation and fai
   await t.mutation(makeFunctionReference<"mutation">("computeLauncher:wake"), { generation: "stale" });
   expect(await scheduled()).toEqual(pending);
   await t.run((ctx) => ctx.scheduler.cancel(wake._id));
-  expect(await t.run((ctx) => ctx.db.query("computeMigrations").collect())).toMatchObject([
+  expect(await t.run((ctx) => ctx.db.query("computeMigrations").withIndex("by_creation_time").take(256))).toMatchObject([
     { grants: 1, resources: 1 },
     { grants: 0, resources: 0 },
   ]);
-  expect(await t.run((ctx) => ctx.db.query("computeLaunches").collect())).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.query("computeLaunches").withIndex("by_creation_time").take(256))).toEqual([]);
 });

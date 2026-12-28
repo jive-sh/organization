@@ -160,7 +160,7 @@ function fakeGitHubModules() {
           const rows = await ctx.db
             .query("connections")
             .withIndex("by_organization", (q) => q.eq("organization", org))
-            .collect();
+            .take(256);
           return rows.map((row) => ({
             connection: row._id,
             account: { id: row.accountId, name: row.accountName },
@@ -186,7 +186,7 @@ function fakeGitHubModules() {
           const existing = await ctx.db
             .query("grants")
             .withIndex("by_connection_holder", (q) => q.eq("connection", args.connection).eq("holder", args.holder))
-            .collect();
+            .take(256);
           for (const row of existing) await ctx.db.delete(row._id);
           for (const grant of args.grants) {
             await ctx.db.insert("grants", {
@@ -211,7 +211,7 @@ function fakeGitHubModules() {
           await ctx.db
             .query("grants")
             .withIndex("by_connection_holder", (q) => q.eq("connection", args.connection).eq("holder", args.holder))
-            .collect(),
+            .take(256),
       }),
     }),
     "./component/repositories.ts": async () => ({

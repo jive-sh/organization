@@ -22,7 +22,7 @@ const pendingTurn = mutation({
   args: {},
   handler: async (ctx) => {
     const current = Option.getOrThrowWith(
-      Option.filter(Option.fromNullOr(await ctx.db.query("workflows").unique()), ({ name }) => name === hourly),
+      Option.filter(Option.fromNullOr(await ctx.db.query("workflows").withIndex("by_creation_time").unique()), ({ name }) => name === hourly),
       () => new Error("Missing hourly workflow"),
     );
     const enteredAt = Date.now();
@@ -56,10 +56,10 @@ const pendingTurn = mutation({
 const pendingState = query({
   args: {},
   handler: async (ctx) => ({
-    tasks: await ctx.db.query("tasks").collect(),
-    flows: await ctx.db.query("flows").collect(),
-    runs: await ctx.db.query("stepRuns").collect(),
-    children: await ctx.db.query("subWorkflowTasks").collect(),
+    tasks: await ctx.db.query("tasks").withIndex("by_creation_time").take(256),
+    flows: await ctx.db.query("flows").withIndex("by_creation_time").take(256),
+    runs: await ctx.db.query("stepRuns").withIndex("by_creation_time").take(256),
+    children: await ctx.db.query("subWorkflowTasks").withIndex("by_creation_time").take(256),
   }),
 });
 

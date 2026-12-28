@@ -110,7 +110,10 @@ test("only skill refinement uses review and a same-version registration preserve
     "./platform/worker.ts": async () => worker,
     "./platform/steps.ts": async () => steps,
     "./platform/proof.ts": async () => ({
-      decisions: platformQuery({ args: {}, handler: async (ctx) => (await ctx.db.query("reviews").collect()).map((row) => row.state.kind) }),
+      decisions: platformQuery({
+        args: {},
+        handler: async (ctx) => (await ctx.db.query("reviews").withIndex("by_creation_time").take(256)).map((row) => row.state.kind),
+      }),
     }),
   });
   const component = platformOf(workflow);

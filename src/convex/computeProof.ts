@@ -152,6 +152,7 @@ type Launch = ReturnType<typeof launchOf>;
 const maybeLatestProof = (ctx: Reader) =>
   ctx.db
     .query("computeProofs")
+    .withIndex("by_creation_time")
     .order("desc")
     .first()
     .then((row) => Option.map(Option.fromNullOr(row), proofOf));
@@ -209,7 +210,7 @@ async function requirePool(ctx: Reader) {
   const bindings = await ctx.db
     .query("resourceBindings")
     .withIndex("by_workflow_resource", (q) => q.eq("workflow", workflow))
-    .collect();
+    .take(2);
   if (
     bindings.length !== 1 ||
     !bindings.every(
@@ -423,7 +424,7 @@ async function exactRun({ ctx, proof, run, step }: { ctx: GenericQueryCtx<Model>
     maybeBindingOf(ctx, "machines"),
     ctx.runQuery(resourceOfRun, { workflow, step, run, resource: "inputs" }).then(Option.liftPredicate(isBoundResource)),
     ctx.runQuery(platform.workflows.get, { workflow }).then(Option.fromNullOr),
-    ctx.db.query("computePreparation").unique().then(Option.fromNullOr),
+    ctx.db.query("computePreparation").withIndex("by_creation_time").unique().then(Option.fromNullOr),
   ]);
   const maybeWorker = Option.flatMap(maybeLease, ({ device }) => maybeProofWorkerOf(device));
   if (Option.isNone(maybeLease) || Option.isNone(maybeWorker) || Option.isNone(maybeMachines) || Option.isNone(maybeInputs)) {
@@ -665,10 +666,15 @@ export const activeWorkers = internalQuery({
   handler: async (ctx, { proofOnly }) => {
     const rows = await Promise.all(
       (["starting", "running"] as const).map((state) =>
-        ctx.db
-          .query("computeLaunches")
-          .withIndex("by_state", (q) => q.eq("state", state))
-          .collect(),
+        proofOnly
+          ? ctx.db
+              .query("computeLaunches")
+              .withIndex("by_workflow_state", (q) => q.eq("workflow", workflow).eq("state", state))
+              .take(256)
+          : ctx.db
+              .query("computeLaunches")
+              .withIndex("by_state", (q) => q.eq("state", state))
+              .take(256),
       ),
     );
     return rows

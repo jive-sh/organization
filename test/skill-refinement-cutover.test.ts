@@ -160,10 +160,10 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
     heartbeat: (run: string) => device.mutation(api.workers.heartbeat, { workflow, run, leaseMs: 60_000 }),
     workerState: () =>
       t.run(async (ctx) => ({
-        bindings: await ctx.db.query("resourceBindings").collect(),
-        reports: await ctx.db.query("workerModelReports").collect(),
-        runs: await ctx.db.query("workerRuns").collect(),
-        claims: await ctx.db.query("modelRunClaims").collect(),
+        bindings: await ctx.db.query("resourceBindings").withIndex("by_creation_time").take(256),
+        reports: await ctx.db.query("workerModelReports").withIndex("by_creation_time").take(256),
+        runs: await ctx.db.query("workerRuns").withIndex("by_creation_time").take(256),
+        claims: await ctx.db.query("modelRunClaims").withIndex("by_creation_time").take(256),
       })),
     activity: (subject = "member"): Promise<unknown> => member(subject).query(api.workflowView.activityRuntime, { workflow, asOf: Date.now() }),
     steps: (step: string): Promise<unknown> =>

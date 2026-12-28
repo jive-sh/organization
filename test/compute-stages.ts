@@ -84,12 +84,12 @@ async function stageOf(
   { step, run, task, earlier }: { readonly step: Step; readonly run: string; readonly task: string; readonly earlier: ReadonlyArray<string> },
 ): Promise<Stage> {
   const rows = await t.run(async (ctx) => ({
-    proofs: (await ctx.db.query("computeProofs").collect()).map(without),
+    proofs: (await ctx.db.query("computeProofs").withIndex("by_creation_time").take(256)).map(without),
     // The scheduled job of a launch is a row of this database alone.
-    launches: (await ctx.db.query("computeLaunches").collect()).map(without).map(Struct.omit(["job"])),
-    bindings: (await ctx.db.query("resourceBindings").collect()).map(without),
-    preparations: (await ctx.db.query("computePreparation").collect()).map(without),
-    leases: (await ctx.db.query("workerRuns").collect()).map(without),
+    launches: (await ctx.db.query("computeLaunches").withIndex("by_creation_time").take(256)).map(without).map(Struct.omit(["job"])),
+    bindings: (await ctx.db.query("resourceBindings").withIndex("by_creation_time").take(256)).map(without),
+    preparations: (await ctx.db.query("computePreparation").withIndex("by_creation_time").take(256)).map(without),
+    leases: (await ctx.db.query("workerRuns").withIndex("by_creation_time").take(256)).map(without),
   }));
   const runs = Record.getSomes(
     Record.fromEntries(

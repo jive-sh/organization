@@ -69,7 +69,8 @@ const proof = {
   finish: makeFunctionReference<"mutation">("computeProof:finish"),
 };
 const OTHER = `${pool}/other`;
-const storedProof = async (t: Awaited<ReturnType<typeof replay>>) => last(await t.run((ctx) => ctx.db.query("computeProofs").collect()));
+const storedProof = async (t: Awaited<ReturnType<typeof replay>>) =>
+  last(await t.run((ctx) => ctx.db.query("computeProofs").withIndex("by_creation_time").take(256)));
 
 describe("a live machine", () => {
   const target = async (stage: Stage) => (await replay(stage)).query(proof.target, { run: stage.run, step: stage.step });
@@ -1005,7 +1006,7 @@ describe("a proof begins", () => {
     const t = await replay(before());
     const id: unknown = await t.mutation(proof.begin, plan);
     expect(await t.mutation(proof.begin, plan)).toBe(id);
-    expect(await t.run((ctx) => ctx.db.query("computeProofs").collect())).toMatchObject([reservedRow]);
+    expect(await t.run((ctx) => ctx.db.query("computeProofs").withIndex("by_creation_time").take(256))).toMatchObject([reservedRow]);
     expect(Object.keys(await storedProof(t)).sort()).toEqual(["_creationTime", "_id", ...Object.keys(reservedRow)].sort());
   });
 
@@ -1019,7 +1020,7 @@ describe("a proof begins", () => {
   test("after one that was cleaned up", async () => {
     const t = await replay(before({ ...reservedRow, fixture: "earlier", cleanedAt: 1 }));
     await t.mutation(proof.begin, plan);
-    expect(await t.run((ctx) => ctx.db.query("computeProofs").collect())).toHaveLength(2);
+    expect(await t.run((ctx) => ctx.db.query("computeProofs").withIndex("by_creation_time").take(256))).toHaveLength(2);
   });
 
   test.each([

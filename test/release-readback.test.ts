@@ -51,7 +51,7 @@ test("a wake counts while it waits, and only the launcher's own", async () => {
     await ctx.db.insert("computeSchedules", { module: "computeLauncher", job, generation: "one" });
   });
   expect(await t.query(readback, {})).toEqual({ ...NOTHING, scheduled: true });
-  const schedule = await t.run((ctx) => ctx.db.query("computeSchedules").collect());
+  const schedule = await t.run((ctx) => ctx.db.query("computeSchedules").withIndex("by_creation_time").take(256));
   for (const { _id, job } of schedule) {
     await t.run((ctx) => ctx.scheduler.cancel(job));
     expect(await t.query(readback, {})).toEqual(NOTHING);

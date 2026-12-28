@@ -60,8 +60,8 @@ const internalQuery: QueryBuilder<DataModelFromSchemaDefinition<typeof schema>, 
 export const releaseReadback = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const maybePreparation = Option.fromNullOr(await ctx.db.query("computePreparation").unique());
-    const migrations = await ctx.db.query("computeMigrations").collect();
+    const maybePreparation = Option.fromNullOr(await ctx.db.query("computePreparation").withIndex("by_creation_time").unique());
+    const migrations = await ctx.db.query("computeMigrations").withIndex("by_creation_time").take(512);
     const maybeSchedule = Option.fromNullOr(
       await ctx.db
         .query("computeSchedules")
@@ -72,11 +72,11 @@ export const releaseReadback = internalQuery({
     const bindings = await ctx.db
       .query("resourceBindings")
       .withIndex("by_workflow_resource", (q) => q.eq("workflow", "computeCheck"))
-      .collect();
+      .take(256);
     const legacy = await ctx.db
       .query("resourceBindings")
       .withIndex("by_provider_type", (q) => q.eq("provider", "compute").eq("type", "volume"))
-      .collect();
+      .take(256);
     return {
       active: Option.exists(
         maybePreparation,

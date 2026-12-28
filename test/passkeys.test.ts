@@ -85,7 +85,7 @@ function npmComponentModules() {
           const rows = await ctx.db
             .query("connections")
             .withIndex("by_organization", (q) => q.eq("organization", org))
-            .collect();
+            .take(256);
           return rows.map((row) => ({
             connection: row._id,
             account: { id: row.accountId, name: row.accountName },
