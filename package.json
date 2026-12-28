@@ -60,6 +60,7 @@
     },
     "organization": {
       "name": "jive-sh",
+      "url": "https://fiery-rat-314.convex.cloud",
       "resources": [
         {
           "workflow": "computeCheck",

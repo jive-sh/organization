@@ -14,14 +14,13 @@ STUB
 cat > "$work/bin/bun" <<'STUB'
 #!/usr/bin/env bash
 touch "$COMPUTE_FIXTURE_AUTH_ATTEMPT"
-# With a fixture key, sign in and provision as the pinned CLI, reporting the key on every channel the router must silence.
-[[ -n ${COMPUTE_FIXTURE_KEY:-} && "$1 $2" == "x @jive-sh/jive@0.15.1" ]] || exit 92
+# With a fixture key, issue a deploy credential directly via `jive org`, reporting the key on every channel the router must silence.
+[[ -n ${COMPUTE_FIXTURE_KEY:-} && "$1 $2" == "x @jive-sh/jive" && "${JIVE_ORGANIZATION_URL:-}" == "https://fiery-rat-314.convex.cloud" ]] || exit 92
 echo "diagnostic $COMPUTE_FIXTURE_KEY" >&2
 echo "summary $COMPUTE_FIXTURE_KEY" >> "$GITHUB_STEP_SUMMARY"
-case "$3 $4 $5" in
-  "login --cicd ") ;;
-  "provision convex-deployment jive-sh")
-    jq -cn --arg key "$COMPUTE_FIXTURE_KEY" '{hosting:"managed",url:"https://fiery-rat-314.convex.cloud",deployKey:$key}' ;;
+case "$3 $4 $5 $6 $7 $8 $9" in
+  "org jive-sh issue backend-host.server deploy --instance jive-sh")
+    jq -cn --arg key "$COMPUTE_FIXTURE_KEY" '{status:"issued",connection:"backendHostConvex:default",ref:"convex.default",variables:{CONVEX_DEPLOY_KEY:$key}}' ;;
   *) exit 92 ;;
 esac
 STUB

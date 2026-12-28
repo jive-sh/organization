@@ -79,12 +79,12 @@ export HOME="$private"
 unset "${!CONVEX_@}"
 export CONVEX_DEPLOYMENT=""
 [[ ! -e .convex ]] && ! compgen -G '.env*' >/dev/null || exit 1
-jive() { timeout -k 5s 120s bun x @jive-sh/jive@0.15.1 "$@" 2>/dev/null; }
-jive login --cicd >/dev/null
+jive() { timeout -k 5s 120s bun x @jive-sh/jive "$@" 2>/dev/null; }
 started=$SECONDS
-key=$(jive provision convex-deployment jive-sh | jq -ser '
-  select(length == 1) | .[0] | select(.hosting == "managed" and .url == "https://fiery-rat-314.convex.cloud" and
-    (has("adminKey") | not)) | .deployKey | select(test("^prod:fiery-rat-314[|][^[:space:][:cntrl:]]+$"))' 2>/dev/null)
+key=$(JIVE_ORGANIZATION_URL="https://fiery-rat-314.convex.cloud" \
+  jive org jive-sh issue backend-host.server deploy --instance jive-sh | jq -ser '
+  select(length == 1) | .[0] | select(.status == "issued") | .variables.CONVEX_DEPLOY_KEY |
+    select(type == "string" and test("^prod:fiery-rat-314[|][^[:space:][:cntrl:]]+$"))' 2>/dev/null)
 printf '::add-mask::%s\n' "${key//%/%25}"
 export CONVEX_DEPLOY_KEY="$key"
 unset key
