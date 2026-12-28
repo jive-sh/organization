@@ -64,4 +64,5 @@ const workerRoutes = workerHttp(access, {
 http.route({ path: "/worker/files", method: "POST", handler: workerRoutes.storeFile });
 http.route({ path: "/worker/files", method: "GET", handler: workerRoutes.readFile });
 http.route({ path: "/worker/feedback", method: "POST", handler: workerRoutes.addFeedback });
+http.route({ path: "/worker/feedback/retract", method: "POST", handler: workerRoutes.retractFeedback });
 export default http;

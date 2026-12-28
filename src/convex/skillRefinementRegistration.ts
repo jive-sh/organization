@@ -5,7 +5,7 @@ import { ConvexError, v } from "convex/values";
 import { Array, Equal, Option } from "effect";
 import { platformOf } from "./platform";
 import { internalReference } from "./references";
-import { canReadPending, compatibleInput, type Pending } from "./skillRefinementUpgrade";
+import { canReadPending, compatibleInput, isKnownKind, leavesKnownKinds, type Pending } from "./skillRefinementUpgrade";
 
 const internalMutation: MutationBuilder<GenericDataModel, "internal"> = internalMutationGeneric;
 const platform = platformOf("skillRefinement");
@@ -42,7 +42,9 @@ export function guardedRegistration(target: Pick<Workflow.WorkflowDefinition, "g
           if (!occupied && !compatible && canReadPending(maybeCurrent.value, source)) {
             // None when the queue is too large to check in one transaction, or holds an interrupted flow.
             const maybeInputs = Option.fromNullOr(await ctx.runQuery(platform.places.pendingForUpgrade, { workflow, lines: queued.map((row) => row.line) }));
-            compatible = Option.exists(maybeInputs, (inputs) => isWholeQueue(inputs, queued) && inputs.every((input) => compatibleInput(input, target.graph)));
+            const hasKnownKinds = leavesKnownKinds(maybeCurrent.value);
+            const isReadable = (input: Pending) => compatibleInput(input, target.graph) || (hasKnownKinds && isKnownKind(input, target.graph));
+            compatible = Option.exists(maybeInputs, (inputs) => isWholeQueue(inputs, queued) && inputs.every(isReadable));
           }
           if (occupied || !compatible) {
             throw new ConvexError({

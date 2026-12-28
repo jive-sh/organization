@@ -4,17 +4,17 @@ import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflow
 import { Record } from "effect";
 import { canReadPending, compatibleInput } from "../src/convex/skillRefinementUpgrade";
 
-/** Which queued work of Skill refinement 0.8.0 or 0.9.1/0.9.2 the 0.10.0 worker may take over. Every condition by itself: one that is missed hands a worker work it can't read. */
+/** Which queued work of Skill refinement 0.8.0 or 0.9.1/0.9.2 the 0.11.0 worker may take over. Every condition by itself: one that is missed hands a worker work it can't read. */
 
 const NAME = "jive-agentic-workflow-skill-refinement";
 const REPOSITORY = `https://github.com/jive-sh/${NAME}`;
 
 describe("the registered version", () => {
   const source = { name: NAME, repository: REPOSITORY, version: "0.8.0" };
-  const target = { ...source, version: "0.10.0" };
+  const target = { ...source, version: "0.11.0" };
   const registered = { version: "eb7880a6", package: source };
 
-  test("may have waiting work when it is the published 0.8.0 or 0.9.1/0.9.2 graph and becomes 0.10.0", () => {
+  test("may have waiting work when it is the published 0.8.0 or 0.9.1/0.9.2 graph and becomes 0.11.0", () => {
     expect(canReadPending(registered, target)).toBe(true);
     expect(canReadPending({ version: "6a966b81", package: { ...source, version: "0.9.1" } }, target)).toBe(true);
     expect(canReadPending({ version: "6a966b81", package: { ...source, version: "0.9.2" } }, target)).toBe(true);

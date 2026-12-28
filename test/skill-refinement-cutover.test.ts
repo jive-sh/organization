@@ -1,16 +1,12 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { componentsGeneric, type PaginationOptions } from "convex/server";
+import { componentsGeneric, type ApiFromModules, type PaginationOptions } from "convex/server";
+import { v } from "convex/values";
 import { defineTestApp, type ComponentRegistration } from "convex-test";
 import { Array, Option, Predicate, Record, Schema } from "effect";
 import { lineIdOf } from "@jive-sh/workflow-platform";
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js";
-import * as events from "@jive-sh/workflow-platform/component/events.ts";
-import * as places from "@jive-sh/workflow-platform/component/places.ts";
+import { mutation } from "@jive-sh/workflow-platform/component/_generated/server.js";
 import platformSchema from "@jive-sh/workflow-platform/component/schema.ts";
-import * as steps from "@jive-sh/workflow-platform/component/steps.ts";
-import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts";
-import * as worker from "@jive-sh/workflow-platform/component/worker.ts";
-import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts";
 import { workflowFunctions } from "jive-abstract-organization/app/index.js";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import { skillRefinement as previous } from "../.files/legacy/v07/generated/workflows";
@@ -24,6 +20,7 @@ import * as installation from "../src/convex/workflows";
 import * as workflowView from "../src/convex/workflowView";
 import { runManagedTurn } from "../src/recovery/skillRefinement";
 import { at, NOTHING, recordOf } from "./answers";
+import { modelGroups, offers, platformModules } from "./refinement-platform";
 
 const workflow = skillRefinement.name;
 const version = manifest.dependencies["jive-agentic-workflow-skill-refinement"];
@@ -42,28 +39,27 @@ const isPagination = (options: unknown): options is PaginationOptions => Predica
 /** The first page of a list. Convex reads a cursor that is null as the start. */
 const firstPage = (numItems: number) => Option.getOrThrow(Option.liftPredicate(isPagination)({ cursor: NOTHING, numItems }));
 
-const modelGroups = Option.getOrThrow(Option.fromUndefinedOr(skillRefinement.graph.modelGroups));
-const offers = Object.values(modelGroups).flatMap((group) =>
-  group.choices.map(({ model, resource }) => ({
-    workflow,
-    model,
-    resource,
-    connector: "Fixture " + resource,
-    available: true,
-    windows: [{ window: "Weekly", remainingPercent: 63 }],
-  })),
-);
 const hooks = { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" };
-const register: ComponentRegistration<ComponentApi> = (t, name) =>
-  t.registerComponent(name, platformSchema, {
-    "./platform/_generated/api.ts": async () => ({}),
-    "./platform/events.ts": async () => events,
-    "./platform/places.ts": async () => places,
-    "./platform/steps.ts": async () => steps,
-    "./platform/tasks.ts": async () => tasks,
-    "./platform/worker.ts": async () => worker,
-    "./platform/workflows.ts": async () => workflows,
-  });
+/** Ended timer turns, as rows, on a workflow whose places platform 5.6 hasn't counted yet: what its first deploy finds. */
+const endedTurns = mutation({
+  args: { count: v.number() },
+  handler: async (ctx, { count }) => {
+    for (let i = 0; i < count; i++) {
+      const task = await ctx.db.insert("tasks", { workflow, fields: {}, files: [], endedAs: "checked" });
+      await ctx.db.insert("flows", { workflow, task, startedBy: "timer.5.minute", place: "end:checked", enteredAt: i });
+    }
+    const maybeCounted = Option.fromNullOr(
+      await ctx.db
+        .query("placeCountState")
+        .withIndex("by_workflow", (q) => q.eq("workflow", workflow))
+        .unique(),
+    );
+    if (Option.isSome(maybeCounted)) await ctx.db.delete(maybeCounted.value._id);
+  },
+});
+type Platform = ComponentApi & ApiFromModules<{ history: { endedTurns: typeof endedTurns } }>;
+const register: ComponentRegistration<Platform> = (t, name) =>
+  t.registerComponent(name, platformSchema, { ...platformModules, "./platform/history.ts": async () => ({ endedTurns }) });
 
 // A rollback changes the workflow pin while keeping the upgraded organization and its claim and registration checks.
 function rollback(target: typeof deployed | typeof previous) {
@@ -315,6 +311,17 @@ test("an interrupted step with no lease still blocks the upgrade", async () => {
   expect(at(await f.takeOffering("calibrate", version, offers), "task", "id")).toBe(waiting);
 });
 
+test("a running step holds the change behind 4,200 ended turns too, which an organization has after two weeks", async () => {
+  const f = await fixture();
+  const task = await f.create("task");
+  await f.t.mutation(f.component.worker.take, { worker: "machine", steps: [{ workflow, step: "calibrate" }], leaseMs: 60_000 });
+  for (let batch = 0; batch < 10; batch++) await f.t.mutation(f.component.history.endedTurns, { count: 420 });
+  const before = await f.read(task);
+  await expect(f.change()).rejects.toThrow("SkillRefinementInProgress");
+  expect(await f.registered()).toMatchObject({ package: { version: "0.8.0" } });
+  expect(await f.read(task)).toEqual(before);
+}, 30_000);
+
 test("a rollback waits for grouped work to end and rejects mismatched workers after switching", async () => {
   const f = await fixture("rollback");
   await f.create("task");
@@ -453,7 +460,11 @@ test("a second device cannot claim using another device's offer or bind the run 
   expect(at(taken, "modelChoice", "connector")).toBe("Second writer1");
   const state = await f.workerState();
   expect(state.bindings).toEqual([]);
-  expect(state.reports).toMatchObject([{ account: "member", device: "second", version }]);
+  // The platform keeps one report per device: the first device's own stays beside this one.
+  expect(state.reports).toMatchObject([
+    { account: "member", device: "machine", version },
+    { account: "member", device: "second", version },
+  ]);
   expect(state.runs).toMatchObject([{ run, device: "second" }]);
   expect(state.claims).toMatchObject([
     {
@@ -577,7 +588,7 @@ function pendingInput(step: string, endState: string, next: string, index: numbe
   };
 }
 
-test("registering 0.10.0 leaves all 87 compatible 0.8 queue entries in place, including delayed retries", async () => {
+test("registering 0.11.0 leaves all 87 compatible 0.8 queue entries in place, including delayed retries", async () => {
   const f = await fixture();
   expect(await f.registered()).toMatchObject({ version: "eb7880a6" });
   await f.t.mutation(f.component.workflows.setPaused, { workflow, paused: true });
@@ -639,8 +650,9 @@ test("Install stays on its original worker even when the ranked fields and file 
   await f.t.mutation(f.component.workflows.setPaused, { workflow, paused: true });
   const owner = await f.t.query(f.component.tasks.migrationOwner, { workflow });
   const input = pendingInput("judge", "winner", "install", 1);
-  for (const definition of [deployed, skillRefinement]) {
-    expect(Schema.decodeUnknownSync(definition.task.fields)(input.fields)).toMatchObject({ ranked: { winner: 1 } });
+  for (const { task } of [deployed, skillRefinement]) {
+    const stored = Schema.encodeUnknownSync(task.fields)(Schema.decodeUnknownSync(task.fields)(input.fields));
+    expect(stored).toMatchObject({ ranked: { winner: 1 } });
   }
   const task = await f.t.mutation(f.component.tasks.importTask, { owner, ...input });
   const before = await f.read(task);

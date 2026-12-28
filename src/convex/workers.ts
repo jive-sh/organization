@@ -1,13 +1,21 @@
+import { internalMutationGeneric, type GenericDataModel, type MutationBuilder } from "convex/server";
+import { v } from "convex/values";
 import { computeScope } from "./computeScope";
 import { Option } from "effect";
 import { WORKER_ACCESS_DEFAULTS, workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js";
+import { retraction } from "jive-agentic-workflow-skill-refinement";
 import { comments } from "./comments";
 import { organization, workerModelResources } from "./installed";
+import { platformOf } from "./platform";
 import { internalReference } from "./references";
+
+const internalMutation: MutationBuilder<GenericDataModel, "internal"> = internalMutationGeneric;
+const refinement = platformOf("skillRefinement");
 
 /**
  * What the organization's workers may call: today the compute workers the platform starts (`computeLauncher.ts`), each
- * with a token this server signed for that machine and its one workflow. Managed skill-sync intake adds feedback to skillRefinement.
+ * with a token this server signed for that machine and its one workflow. Managed skill-sync intake adds feedback to skillRefinement,
+ * and the machine that added an item may retract it (`skill-sync retract`).
  * `resourceCall` reaches the connector a run's declared resource is bound to, through `workflows:callResource`.
  */
 export const access: WorkerAccessInput = {
@@ -22,7 +30,7 @@ export const access: WorkerAccessInput = {
     fieldsOf: ({ item, machine, earlierTries }) => ({ item, machine, earlierTries }),
     textFile: "item.md",
     earlierTriesFile: "earlier-tries.md",
-    maybeRetraction: Option.none(),
+    maybeRetraction: Option.some(retraction),
   }),
   workflows: {
     take: internalReference<"mutation">("workflows:take"),
@@ -35,9 +43,18 @@ export const access: WorkerAccessInput = {
     workflow: internalReference<"query">("workflows:workflow"),
     task: internalReference<"query">("workflows:task"),
     maybeCallResource: Option.some(internalReference<"action">("computeProof:callResource")),
-    maybeWithdrawTask: Option.none(),
+    maybeWithdrawTask: Option.some(internalReference<"mutation">("workers:withdrawTask")),
   },
 };
+
+/**
+ * Withdraws a task of skillRefinement to its retraction end, for `retractFeedback`, which has checked that the machine asking
+ * added the item. It takes no other workflow and no other end. The platform refuses a task in a step that writes outside the workflow.
+ */
+export const withdrawTask = internalMutation({
+  args: { workflow: v.literal("skillRefinement"), task: v.string(), endState: v.literal(retraction.endState), note: v.string() },
+  handler: (ctx, { task, endState, note }) => ctx.runMutation(refinement.tasks.withdraw, { task, endState, note }),
+});
 
 export const {
   take,
