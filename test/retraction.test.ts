@@ -4,7 +4,6 @@ import platformSchema from "@jive-sh/workflow-platform/component/schema.ts";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import { Array, Option, pipe, Predicate } from "effect";
-import { WORKER_ISSUER } from "jive-abstract-organization/app/index.js";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import * as computeProof from "../src/convex/computeProof";
@@ -15,7 +14,7 @@ import * as workers from "../src/convex/workers";
 import * as installation from "../src/convex/workflows";
 import { skillRefinement as earlier } from "../.files/legacy/v08/generated/workflows";
 import { at, recordOf } from "./answers";
-import { issuer, withWorkerSigning } from "./compute-fixture";
+import { adminSession, session, sessionModules, syncEvent, workerClient } from "./sessions";
 import { offers, platformModules } from "./refinement-platform";
 
 /**
@@ -25,22 +24,9 @@ import { offers, platformModules } from "./refinement-platform";
 
 const workflow = skillRefinement.name;
 const source = Option.getOrThrow(skillRefinement.package);
-withWorkerSigning();
 
 const ITEM = "2026-12-28T00-00-00-sent-by-mistake";
 const hooks = { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" };
-/** What this server's own token says of the machine an owner handed the item over from. */
-const LAPTOP = {
-  issuer,
-  subject: "owner",
-  organization,
-  purpose: "intake",
-  workerKind: "managed",
-  device: "laptop",
-  deviceName: "laptop",
-  workflows: [workflow],
-};
-const OF_ANOTHER_WORKFLOW = { ...LAPTOP, workflows: ["computeCheck"] };
 /** A whole pass, each step with the end that leads to the next. */
 const PASS = [
   { step: "calibrate", endState: "usable" },
@@ -58,6 +44,7 @@ const ofWorkers = (name: "take" | "complete" | "fail" | "withdrawTask") => makeF
 
 async function server(registered: "this version" | "an earlier version" = "this version") {
   const t = convexTest(schema, {
+    ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
     "./app/computeProof.ts": async () => computeProof,
     "./app/http.ts": async () => ({ default: http }),
@@ -69,8 +56,10 @@ async function server(registered: "this version" | "an earlier version" = "this 
   if (registered === "this version") await register();
   else await t.mutation(component.workflows.register, { graph: earlier.graph, package: Option.getOrThrow(earlier.package), hooks });
   await t.mutation(component.workflows.setBudgets, { workflow, budgets: { agents: 1, cpu: 1 } });
-  const machine = t.withIdentity({ ...LAPTOP, purpose: "work" });
-  const post = async (path: string, body: object, caller: Pick<typeof t, "fetch"> = t.withIdentity(LAPTOP)) => {
+  const machine = workerClient(t, await adminSession(t, { account: "owner", deviceId: "laptop" }));
+
+  const otherMachine = async (account: string, deviceId: string) => workerClient(t, await session(t, { account, deviceId }));
+  const post = async (path: string, body: object, caller: Pick<typeof t, "fetch"> = machine) => {
     const response = await caller.fetch(path, { method: "POST", body: JSON.stringify(body) });
     const answer: unknown = await response.json();
     return { status: response.status, answer };
@@ -92,14 +81,15 @@ async function server(registered: "this version" | "an earlier version" = "this 
     t,
     component,
     machine,
+    otherMachine,
     register,
     take,
     taken,
     complete,
-    add: async (caller: Pick<typeof t, "fetch"> = t.withIdentity(LAPTOP)) =>
+    add: async (caller: Pick<typeof t, "fetch"> = machine) =>
       String(at(await post("/worker/feedback", { item: ITEM, text: "handed over by mistake" }, caller), "answer", "task")),
     post,
-    retract: (caller: Pick<typeof t, "fetch"> = t.withIdentity(LAPTOP)) => post("/worker/feedback/retract", { item: ITEM }, caller),
+    retract: (caller: Pick<typeof t, "fetch"> = machine) => post("/worker/feedback/retract", { item: ITEM }, caller),
     /** Runs every step before `step`, each to the end that leads on, and takes `step`. */
     reach: async (step: string) => {
       for (const before of Array.takeWhile(PASS, (one) => one.step !== step)) await complete(await taken(before.step), before.endState);
@@ -185,77 +175,45 @@ describe("the item's place decides", () => {
   });
 });
 
-/** A request to `POST /worker/token` for a token to hand over and retract feedback, signed by the machine that sends it. */
-async function askForToken({
-  t,
-  role,
-  signedBy,
-}: {
-  t: Awaited<ReturnType<typeof server>>["t"];
-  role: "owner" | "member";
-  signedBy: "this machine" | "another machine";
-}) {
-  const machineKey = () => crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-  const key = await machineKey();
-  const signer = signedBy === "this machine" ? key : await machineKey();
-  const base64url = (bytes: ArrayBuffer) => Buffer.from(bytes).toString("base64url");
-  const signedAt = Date.now();
-  const access = "an.access.token";
-  const tokenHash = new Bun.CryptoHasher("sha256").update(access).digest("hex");
-  const message = ["jive-organization-worker", organization, "intake", signedAt, tokenHash].join("\n");
-  const signature = base64url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signer.privateKey, new TextEncoder().encode(message)));
-  const { subject, device, deviceName } = LAPTOP;
-  const devicePublicKey = base64url(await crypto.subtle.exportKey("raw", key.publicKey));
-  const response = await t
-    .withIdentity({ issuer: WORKER_ISSUER, subject, organization, role, device, deviceName, devicePublicKey, deviceExpiresAt: signedAt + 120_000 })
-    .fetch("/worker/token", {
-      method: "POST",
-      headers: { authorization: `Bearer ${access}` },
-      body: JSON.stringify({ purpose: "intake", signedAt, signature }),
-    });
-  const answer: unknown = await response.json();
-  return { status: response.status, answer };
-}
-
-describe("only an owner's machine is given the token that retracts", () => {
-  test("an owner's machine gets one for Skill refinement alone, which retracts its item", async () => {
-    const s = await server();
-    const { status, answer } = await askForToken({ t: s.t, role: "owner", signedBy: "this machine" });
-    expect(status).toBe(200);
-    const payload = Option.getOrThrow(Array.get(String(at(answer, "token")).split("."), 1));
-    const { iss, sub, ...claims } = recordOf(JSON.parse(Buffer.from(payload, "base64url").toString()));
-    expect({ iss, sub, ...claims }).toMatchObject({ iss: issuer, sub: "owner", organization, purpose: "intake", device: "laptop", workflows: [workflow] });
-    const machine = s.t.withIdentity({ ...LAPTOP, ...claims, issuer: String(iss), subject: String(sub) });
-    const task = await s.add(machine);
-    expect(await s.retract(machine)).toMatchObject({ status: 200, answer: { outcome: "retracted", task } });
-  });
-
-  test("a member who isn't an owner gets none, and neither does a request another machine signed", async () => {
-    const { t } = await server();
-    const refused = { status: 403, answer: { error: "Worker grant is unavailable." } };
-    expect(await askForToken({ t, role: "member", signedBy: "this machine" })).toEqual(refused);
-    expect(await askForToken({ t, role: "owner", signedBy: "another machine" })).toEqual(refused);
-  });
-});
-
 describe("only the machine that added an item retracts it", () => {
   const REFUSED = { status: 403, answer: { refused: true, reason: "This worker's token doesn't allow this." } };
 
   test.each([
-    { name: "the same owner's other machine", identity: { ...LAPTOP, device: "desktop", deviceName: "desktop" } },
-    { name: "another machine that took the same name", identity: { ...LAPTOP, device: "desktop" } },
-    { name: "another owner's machine", identity: { ...LAPTOP, subject: "other", device: "other-laptop", deviceName: "other-laptop" } },
-  ])("$name finds no such item", async ({ identity }) => {
+    {
+      name: "the same account's other machine",
+      account: "owner",
+      deviceId: "desktop",
+    },
+    {
+      name: "another admin's machine",
+      account: "other",
+      deviceId: "other-laptop",
+    },
+  ])("$name finds no such item", async ({ account, deviceId }) => {
     const s = await server();
+    if (account === "other") {
+      await s.t.run((ctx) =>
+        ctx.db.insert("organizationTeamMemberships", {
+          organization,
+          account,
+          team: "admin",
+          addedBy: "owner",
+          addedAt: Date.now(),
+        }),
+      );
+    }
     const task = await s.add();
     const before = await s.read(task);
-    expect(await s.retract(s.t.withIdentity(identity))).toEqual({ status: 404, answer: { outcome: "notFound" } });
+    expect(await s.retract(await s.otherMachine(account, deviceId))).toEqual({
+      status: 404,
+      answer: { outcome: "notFound" },
+    });
     expect(await s.read(task)).toEqual(before);
   });
 
   test("two machines that added an item by the same name each retract only their own", async () => {
     const s = await server();
-    const other = s.t.withIdentity({ ...LAPTOP, device: "desktop", deviceName: "desktop" });
+    const other = await s.otherMachine("owner", "desktop");
     const [mine, theirs] = [await s.add(), await s.add(other)];
     expect(theirs).not.toBe(mine);
     expect(await s.retract(other)).toMatchObject({ answer: { outcome: "retracted", task: theirs } });
@@ -263,17 +221,35 @@ describe("only the machine that added an item retracts it", () => {
   });
 
   test.each([
-    { name: "a token to take work, even the same machine's", identity: { ...LAPTOP, purpose: "work" } },
-    { name: "a token for another workflow", identity: OF_ANOTHER_WORKFLOW },
-    { name: "another organization's token", identity: { ...LAPTOP, organization: "other" } },
-    { name: "a token somebody else signed", identity: { ...LAPTOP, issuer: "https://other.convex.site" } },
-    { name: "a compute worker's token", identity: { ...LAPTOP, device: "compute:one" } },
-    { name: "a member signed in to the app", identity: { issuer: WORKER_ISSUER, subject: "owner", organization, role: "owner" } },
-  ])("$name is refused", async ({ identity }) => {
+    {
+      name: "an account without intake permission",
+      account: "member",
+      deviceId: "laptop",
+    },
+    {
+      name: "a device in the compute namespace",
+      account: "owner",
+      deviceId: "compute:one",
+    },
+  ])("$name is refused", async ({ account, deviceId }) => {
     const s = await server();
     const task = await s.add();
     const before = await s.read(task);
-    expect(await s.retract(s.t.withIdentity(identity))).toEqual(REFUSED);
+    expect(await s.retract(await s.otherMachine(account, deviceId))).toEqual(REFUSED);
+    expect(await s.read(task)).toEqual(before);
+  });
+
+  test("revoking the account immediately blocks retraction", async () => {
+    const s = await server();
+    const task = await s.add();
+    const before = await s.read(task);
+
+    await syncEvent(s.t, {
+      kind: "revokeAccount",
+      accountId: "owner",
+      revokedAt: Date.now(),
+    });
+    expect(await s.retract()).toEqual(REFUSED);
     expect(await s.read(task)).toEqual(before);
   });
 
@@ -331,7 +307,7 @@ describe("a retracted item stays retracted", () => {
     const s = await server();
     const parked = await s.add();
     await s.complete(await s.taken("calibrate"), "notUsable");
-    const second = s.t.withIdentity({ ...LAPTOP, device: "desktop", deviceName: "desktop" });
+    const second = await s.otherMachine("owner", "desktop");
     const gone = await s.add(second);
     await s.retract(second);
     const { generation } = await s.t.query(s.component.tasks.migrationOwner, { workflow });

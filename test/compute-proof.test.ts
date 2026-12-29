@@ -13,7 +13,8 @@ import {
   share,
   submission,
   vpcId,
-  withWorkerSigning,
+  withComputeSessions,
+  configureComputeSessions,
   workflow,
 } from "./compute-fixture";
 import { NEW_TASK, proofStages, replay, type Stage, type Step } from "./compute-stages";
@@ -21,13 +22,10 @@ import { NEW_TASK, proofStages, replay, type Stage, type Step } from "./compute-
 /** Each check of the compute proof by itself: what may mount, keep and delete storage. One thing in a stage changes, and the proof has to notice. */
 
 setDefaultTimeout(30_000);
-withWorkerSigning();
+withComputeSessions();
 const STAGES: Array<Readonly<Record<Step | "ended", Stage>>> = [];
 beforeAll(async () => {
-  process.env["CONVEX_SITE_URL"] = "https://fixture.convex.site";
-  process.env["CONVEX_CLOUD_URL"] = "https://fixture.convex.cloud";
-  const { newWorkerSigningKey } = await import("jive-abstract-organization/app/index.js");
-  process.env["WORKER_SIGNING_KEY"] = await newWorkerSigningKey();
+  configureComputeSessions();
   STAGES.push(await proofStages());
 });
 /** The same tables with nothing in them that the proof hasn't written yet. */

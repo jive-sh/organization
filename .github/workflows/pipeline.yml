@@ -36,6 +36,28 @@ permissions:
   id-token: write
 
 jobs:
+  local-deploy:
+    name: Verify local Convex deployment
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/verify/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun run prepare:legacy
+      - name: Generate Convex bindings and test the deploy on an anonymous backend
+        run: |
+          unset "${!CONVEX_@}"
+          CONVEX_AGENT_MODE=anonymous bunx convex dev --once --typecheck disable --start 'bun test ./test/deploy.local.ts'
+          test -s src/convex/_generated/api.d.ts
+
   pipeline:
     name: Pipeline
     # A compute run must never take the dependency-preparation route or its independent lock.

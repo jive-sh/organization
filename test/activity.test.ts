@@ -1,3 +1,5 @@
+import * as sessionSync from "../src/convex/sessionSync";
+import { session } from "./sessions";
 import { expect, setSystemTime, test } from "bun:test";
 import { defineTestApp, type ComponentRegistration } from "convex-test";
 import type { ApiFromModules } from "convex/server";
@@ -105,9 +107,14 @@ const register: ComponentRegistration<Platform> = (t, name) =>
 test("members see numeric Skill refinement activity with 3,162 legacy step runs and four waiting tasks", async () => {
   const app = defineTestApp({ schema, components: { skillRefinement: { register } } });
   const component = app.components.skillRefinement;
-  const { api, internal, createTest } = app.defineModules({ workflows: installation, workflowView });
+  const { api, internal, createTest } = app.defineModules({
+    sessionSync,
+    workflows: installation,
+    workflowView,
+  });
+
   const t = createTest({ transactionLimits: true });
-  const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" });
+  const member = await session(t, { account: "member" });
   const asOf = Date.now();
   try {
     setSystemTime(asOf - 48 * hour);
@@ -140,15 +147,20 @@ test("members see numeric Skill refinement activity with 3,162 legacy step runs 
       workflow,
       hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
     });
-    const counts = Schema.decodeUnknownSync(Counts)(await member.query(api.workflowView.counts, { workflow }));
-    const runtime: unknown = await member.query(api.workflowView.activityRuntime, { workflow, asOf });
+    const counts = Schema.decodeUnknownSync(Counts)(await t.query(api.workflowView.counts, { ...member, workflow }));
+    const runtime: unknown = await t.query(api.workflowView.activityRuntime, {
+      ...member,
+      workflow,
+      asOf,
+    });
     expect(at(runtime, "workflow", "queued")).toHaveLength(4);
     expect(at(runtime, "edges", feedback, "queued")).toEqual(pending.map((id) => expect.objectContaining({ id })));
     expect(at(runtime, "workflow", "running")).toEqual([]);
     const graph = activityOfGraph(skillRefinement.graph);
     const stats = await Promise.all(
       graph.steps.map(({ id }) =>
-        member.query(api.workflowView.stepStats, {
+        t.query(api.workflowView.stepStats, {
+          ...member,
           workflow,
           step: id,
           since: asOf - 168 * hour,

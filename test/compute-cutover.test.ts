@@ -21,7 +21,6 @@ import {
   finish,
   fixture as makeFixture,
   identity,
-  issuer,
   leaseMs,
   localConnection,
   machine,
@@ -36,7 +35,7 @@ import {
   submit,
   take,
   vpcId,
-  withWorkerSigning,
+  withComputeSessions,
   workflow,
   type Fixture,
 } from "./compute-fixture";
@@ -48,7 +47,7 @@ const fixture = (withProofBindings = true, attachments: ReadonlyArray<string> = 
 const steps = [{ workflow, step: "onMountedMachine" }];
 const available = [{ resource, most: 1, steps: ["seedInputs", "onMountedMachine", "cleanupInputs"] }];
 const other = { ...plan, fixture: "proof-123456789abcdef0123456789abcdef0", job: "43-1" };
-withWorkerSigning();
+withComputeSessions();
 
 /** The one row of a table. */
 const onlyRow = (t: Fixture, table: "computeProofs" | "computeLaunches"): Promise<unknown> =>
@@ -207,16 +206,7 @@ test("normal requests still launch without storage after a lost proof submission
   const row = Option.getOrThrow(Option.fromNullOr(await t.run((ctx) => ctx.db.query("computeLaunches").withIndex("by_creation_time").unique())));
   expect(Option.getOrThrow(Option.fromUndefinedOr(row.assignment)).machine.filesystems).toEqual([]);
   expect(t.lifecycle).toEqual(["createBound " + row.worker]);
-  const device = "compute:" + row.worker;
-  const signed = t.withIdentity({
-    issuer,
-    subject: device,
-    organization: "jive-sh",
-    purpose: "work",
-    device,
-    deviceName: row.worker,
-    workflows: ["computeCheck"],
-  });
+  const signed = machine(t, row.worker);
   expect(await signed.mutation(take, { steps: [{ workflow: "computeCheck", step: "onMachine" }], leaseMs })).toMatchObject({ task: { id: task } });
 });
 
@@ -260,7 +250,13 @@ test.each([{ outcome: "checked" }, { outcome: "partial seed" }, { outcome: "fail
     const place = { resource: "machines", module: "workers", function: "getPlacement" };
     const seed = await start("seedInputs");
     await expect(seed.signed.mutation(complete, { workflow, run: seed.run, endState: "seeded" })).rejects.toThrow("placement receipt");
-    await expect(machine(t, pool + "/other").action(resourceCall, { ...place, run: seed.run })).rejects.toThrow();
+    await expect(
+      t.action(resourceCall, {
+        ...place,
+        run: seed.run,
+        sessionToken: "jive_org_compute.invalid",
+      }),
+    ).rejects.toThrow();
     await expect(seed.signed.action(resourceCall, { ...place, run: seed.run, args: { worker: pool + "/other" } })).resolves.toMatchObject({
       status: "refused",
     });
@@ -382,11 +378,11 @@ test.each([{ outcome: "checked" }, { outcome: "partial seed" }, { outcome: "fail
   },
 );
 
-test("a retained worker finishes only its existing run and occupies its slot until removal", async () => {
+test("a pre-session worker cannot authenticate and occupies its slot until removal", async () => {
   const t = await fixture();
   const id = "jive-compute-test/legacy";
   const device = `compute:${id}`;
-  const legacy = machine(t, id);
+  const sessionToken = "jive_org_compute.invalid";
   const row = await launch(t, id);
   const graph = computeMountCheck.graph;
   const old: WorkflowGraph = {
@@ -413,19 +409,38 @@ test("a retained worker finishes only its existing run and occupies its slot unt
     });
   expect(await demand()).toMatchObject({ start: [], drain: [] });
   expect(await t.mutation(claim, { workflow })).toMatchObject({ started: [], refreshed: 0 });
-  await legacy.mutation(makeFunctionReference<"mutation">("workers:heartbeat"), { workflow, run, leaseMs });
-  await legacy.mutation(makeFunctionReference<"mutation">("workers:complete"), { workflow, run, endState: "checked" });
+  // A pre-session launch has no receipt. It cannot authenticate or take new work.
+  await expect(
+    t.mutation(makeFunctionReference<"mutation">("workers:heartbeat"), {
+      workflow,
+      run,
+      leaseMs,
+      sessionToken,
+    }),
+  ).rejects.toThrow("WorkerRefused");
+  await t.mutation(component.worker.complete, {
+    workflow,
+    run,
+    endState: "checked",
+  });
   const transitioned = await taskOf(t, task);
   expect(at(transitioned, "stepRuns")).toMatchObject([{ step: "onMountedMachine", worker: device, status: "ended", endState: "checked" }]);
   expect(transitioned).not.toHaveProperty("endedAs");
   expect(at(transitioned, "places")).toMatchObject([{ place: "line:step.onMountedMachine.checked>step.cleanupInputs" }]);
   const cleanup = [{ workflow, step: "cleanupInputs" }];
-  expect(await legacy.mutation(take, { steps: cleanup, leaseMs, worker: "spoof" })).toBeNull();
+  await expect(
+    t.mutation(take, {
+      steps: cleanup,
+      leaseMs,
+      worker: "spoof",
+      sessionToken,
+    }),
+  ).rejects.toThrow("WorkerRefused");
   expect(await demand()).toMatchObject({ start: [], drain: [id] });
   expect(await t.mutation(claim, { workflow })).toMatchObject({ started: [], refreshed: 0 });
   expect(t.lifecycle).toEqual([]);
   await t.run((ctx) => ctx.db.patch(row, { state: "ended", endedAt: Date.now() }));
-  await expect(legacy.mutation(take, { steps: cleanup, leaseMs })).rejects.toThrow();
+  await expect(t.mutation(take, { sessionToken, steps: cleanup, leaseMs })).rejects.toThrow();
   expect(await demand()).toMatchObject({ start: ["cleanupInputs"], drain: [] });
   // The synthetic old task has no proof owner. Fail its pending cleanup without touching a filesystem.
   const pending = Option.getOrThrow(Option.fromNullOr(await t.mutation(component.worker.take, { worker: "synthetic", steps: cleanup, leaseMs })));
@@ -433,7 +448,13 @@ test("a retained worker finishes only its existing run and occupies its slot unt
   await t.mutation(component.worker.fail, { run: pending.run, error: "No proof owner" });
   expect(await taskOf(t, task)).toMatchObject({ endedAs: "failed" });
   await t.mutation(component.tasks.create, { workflow, event: "request", fields: { fixture: other.fixture, requestedBy: other.job } });
-  await expect(legacy.mutation(take, { steps: [{ workflow, step: "seedInputs" }], leaseMs })).rejects.toThrow();
+  await expect(
+    t.mutation(take, {
+      sessionToken,
+      steps: [{ workflow, step: "seedInputs" }],
+      leaseMs,
+    }),
+  ).rejects.toThrow();
   expect(await demand()).toMatchObject({ start: ["seedInputs"], drain: [] });
   await t.mutation(claim, { workflow });
   await t.finishAllScheduledFunctions(() => {});

@@ -5,7 +5,7 @@ import { organizationDefinition } from "./organizationDefinition";
 
 /**
  * Running DigitalOcean workers and filesystems through the organization's DigitalOcean connection, for a job the CI gate
- * lets in or a person Jive signed a token for, each as its own holder: `allow` (an owner's grants), `run`, `get`,
+ * lets in or a person with a synced session, each as its own holder: `allow` (an owner's grants), `run`, `get`,
  * `remove`, `createFilesystem` and `removeFilesystem`. Existing callers can keep the volume aliases.
  * The worker report route is in `http.ts`.
  */

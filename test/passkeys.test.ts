@@ -1,3 +1,4 @@
+import { adminSession, session, sessionModules } from "./sessions";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -17,14 +18,12 @@ import {
 } from "convex/server";
 import { v } from "convex/values";
 import { Array, Option, Predicate, Schema } from "effect";
-import { WORKER_ISSUER } from "jive-abstract-organization/app/index.js";
 import { npmIdentity } from "jive-connector-npm";
 import * as connectors from "../src/convex/connectors";
 import * as keys from "../src/convex/keys";
 import * as npmTrust from "../src/convex/npmTrust";
 import { organization } from "../src/convex/organization";
 import schema from "../src/convex/schema";
-import * as teams from "../src/convex/teams";
 import { at, NOTHING, recordOf } from "./answers";
 
 const makeConnectionKey = (version = 1): string => `${version}:${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")}`;
@@ -134,7 +133,7 @@ function makeFixture(
     "./app/keys.ts": async () => keys,
     "./app/connectors.ts": async () => connectors,
     "./app/npmTrust.ts": async () => npmTrust,
-    "./app/teams.ts": async () => teams,
+    ...sessionModules,
   });
   t.registerComponent("packageRegistryNpm", npm.schema, npm.modules);
   for (const mount of ["github", "backendHostConvex", "taskBoardJira", "cloudflare", "computeDigitalOcean", "maple"]) {
@@ -266,11 +265,11 @@ test("an owner completes npm's setup step once npm accepts the organization's pa
   process.env["NPM_REGISTRY_URL"] = npmServer.url.origin;
   try {
     const t = makeFixture(await realNpmComponent());
-    const owner = t.withIdentity({ issuer: WORKER_ISSUER, subject: "owner-1", organization, role: "owner" });
-    const member = t.withIdentity({ issuer: WORKER_ISSUER, subject: "member-1", organization, role: "member" });
-    await owner.mutation(makeFunctionReference<"mutation">("teams:setMemberTeams"), { account: "member-1", teams: ["engineering"] });
+    const owner = await adminSession(t, { account: "owner-1" });
+    const member = await session(t, { account: "member-1" });
+    await t.mutation(makeFunctionReference<"mutation">("teams:setMemberTeams"), { ...owner, account: "member-1", teams: ["engineering"] });
     const account = async () => {
-      const { categories } = Schema.decodeUnknownSync(Groups)(await member.query(makeFunctionReference<"query">("connectors:groups"), {}));
+      const { categories } = Schema.decodeUnknownSync(Groups)(await t.query(makeFunctionReference<"query">("connectors:groups"), member));
       const { connections } = Option.getOrThrow(
         Array.findFirst(
           categories.flatMap(({ connectors }) => connectors),
@@ -298,7 +297,7 @@ test("an owner completes npm's setup step once npm accepts the organization's pa
     const connectionId = `packageRegistryNpm:${connected.connection}`;
     const complete = (person: typeof owner) =>
       withNpmSite(npmServer.url.origin, () =>
-        person.action(makeFunctionReference<"action">("connectors:completeSetupStep"), { connectionId, step: "passkey" }),
+        t.action(makeFunctionReference<"action">("connectors:completeSetupStep"), { ...person, connectionId, step: "passkey" }),
       );
     const incomplete = { _tag: "SetupIncomplete", missing: ["passkey"] };
     const listed = await account();
@@ -311,7 +310,7 @@ test("an owner completes npm's setup step once npm accepts the organization's pa
     });
     expect(await complete(owner)).toEqual({ status: "refused", reason: `This organization has no passkey for ${NPM_SITE} yet.` });
 
-    const passkey: unknown = await owner.action(makeFunctionReference<"action">("keys:createPasskey"), { rpId: NPM_SITE });
+    const passkey: unknown = await t.action(makeFunctionReference<"action">("keys:createPasskey"), { ...owner, rpId: NPM_SITE });
     // The person said so, but npm doesn't know the key: nothing is completed.
     expect(await complete(owner)).toMatchObject({ status: "refused" });
     expect(at(await account(), "status")).toEqual(incomplete);
@@ -335,17 +334,22 @@ test("npmTrust exposes only read-only status and deploy grant sync, with manual 
   expect(Object.keys(npmTrust).sort()).toEqual(["eligible", "list", "syncApprovedGrants"]);
 
   const t = makeFixture();
-  const owner = t.withIdentity({ issuer: WORKER_ISSUER, subject: "owner-1", organization, role: "owner" });
-  const member = t.withIdentity({ issuer: WORKER_ISSUER, subject: "member-1", organization, role: "member" });
+  const owner = await adminSession(t, { account: "owner-1" });
+
+  const member = await session(t, { account: "member-1" });
   const npmId = await t.mutation(npmComponent.connection.seed, {
     organization,
     accountId: "npm-acct-1",
     accountName: "jive-bot",
   });
 
-  expect(await t.query(makeFunctionReference<"query">("npmTrust:list"), {})).toEqual({});
-  expect(await member.query(makeFunctionReference<"query">("npmTrust:list"), {})).toEqual({});
-  const listed = recordOf(await owner.query(makeFunctionReference<"query">("npmTrust:list"), {}));
+  expect(
+    await t.query(makeFunctionReference<"query">("npmTrust:list"), {
+      sessionToken: "jive_org_unknown",
+    }),
+  ).toEqual({});
+  expect(await t.query(makeFunctionReference<"query">("npmTrust:list"), member)).toEqual({});
+  const listed = recordOf(await t.query(makeFunctionReference<"query">("npmTrust:list"), owner));
   expect(Object.keys(listed)).toEqual([`packageRegistryNpm:${npmId}`]);
   expect(at(listed, `packageRegistryNpm:${npmId}`)).toEqual([
     {

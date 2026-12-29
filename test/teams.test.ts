@@ -1,3 +1,4 @@
+import { adminSession, session, sessionModules } from "./sessions";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   actionGeneric,
@@ -22,7 +23,7 @@ import {
 import { v } from "convex/values";
 import { convexTest } from "convex-test";
 import { Option, Predicate, Record, Schema } from "effect";
-import { ADMIN_TEAM, WORKER_ISSUER, teamHolder, validateOrganizationDefinition } from "jive-abstract-organization/app/index.js";
+import { ADMIN_TEAM, teamHolder, validateOrganizationDefinition } from "jive-abstract-organization/app/index.js";
 import * as connectors from "../src/convex/connectors";
 import * as keys from "../src/convex/keys";
 import { organization } from "../src/convex/organization";
@@ -45,13 +46,6 @@ const assertionFor = (rpId: string, text = "challenge"): ArrayBuffer => {
   const sha256 = (value: string) => [...new Bun.CryptoHasher("sha256").update(value).digest()];
   return new Uint8Array([...sha256(rpId), 0x05, 0, 0, 0, 0, ...sha256(text)]).buffer;
 };
-
-const person = (account: string, role: "owner" | "member") => ({
-  issuer: WORKER_ISSUER,
-  subject: account,
-  organization,
-  role,
-});
 
 const actionOf = <Args extends DefaultFunctionArgs, Answer>(name: string, _fn: RegisteredAction<FunctionVisibility, Args, Promise<Answer>>) =>
   makeFunctionReference<"action", Args, Answer>(name);
@@ -280,7 +274,7 @@ function emptyConnectorModules() {
 function makeFixture() {
   const t = convexTest(schema, {
     "./app/_generated/api.ts": async () => ({}),
-    "./app/teams.ts": async () => teams,
+    ...sessionModules,
     "./app/keys.ts": async () => keys,
     "./app/connectors.ts": async () => connectors,
     "./app/repositoryAccounts.ts": async () => repositoryAccounts,
@@ -411,57 +405,85 @@ describe("teams Convex functions and permission enforcement", () => {
 
   test("manages N-team assignments, enforces keys and connectors permissions, and routes connectors:call through team:engineering", async () => {
     const t = makeFixture();
-    const owner = t.withIdentity(person("acct-owner", "owner"));
-    const alice = t.withIdentity(person("acct-alice", "member"));
-    const bob = t.withIdentity(person("acct-bob", "member"));
+    const owner = await adminSession(t, { account: "acct-owner" });
+    const alice = await session(t, { account: "acct-alice" });
+    const bob = await session(t, { account: "acct-bob" });
 
-    // Owner bootstraps into admin while no memberships exist; unassigned member has zero teams.
-    const initialOwner = await owner.query(fns.teams.listTeams, {});
+    // The creator is the initial admin; unassigned member has zero teams.
+    const initialOwner = await t.query(fns.teams.listTeams, owner);
     expect(initialOwner.callerTeams).toEqual([ADMIN_TEAM]);
     expect(initialOwner.canManage).toBe(true);
-    expect((await alice.query(fns.teams.myTeams, {})).teams).toEqual([]);
+    expect((await t.query(fns.teams.myTeams, alice)).teams).toEqual([]);
 
     // Unassigned member is refused on keys, connectors, and team management.
-    await expect(alice.query(fns.keys.listPasskeys, {})).rejects.toThrow(/KeyAccessRefused/);
-    await expect(alice.query(fns.connectors.groups, {})).rejects.toThrow(/Only a member/);
-    expect((await alice.query(fns.connectors.discover, {})).status).toBe("refused");
-    await expect(alice.mutation(fns.teams.setMemberTeams, { account: "acct-alice", teams: [ADMIN_TEAM] })).rejects.toThrow(/TeamAccessRefused/);
+    await expect(t.query(fns.keys.listPasskeys, alice)).rejects.toThrow(/KeyAccessRefused/);
+    await expect(t.query(fns.connectors.groups, alice)).rejects.toThrow(/Only a member/);
+    expect((await t.query(fns.connectors.discover, alice)).status).toBe("refused");
+    await expect(
+      t.mutation(fns.teams.setMemberTeams, {
+        ...alice,
+        account: "acct-alice",
+        teams: [ADMIN_TEAM],
+      }),
+    ).rejects.toThrow(/TeamAccessRefused/);
 
-    // Owner assigns Alice to multiple teams (`engineering` + `operators`) and auto-seeds owner as admin.
-    const assigned = await owner.mutation(fns.teams.setMemberTeams, {
+    // Owner assigns Alice to multiple teams (`engineering` + `operators`).
+    const assigned = await t.mutation(fns.teams.setMemberTeams, {
+      ...owner,
       account: "acct-alice",
       teams: ["operators", "engineering"],
     });
     expect(assigned).toEqual({ account: "acct-alice", teams: ["engineering", "operators"] });
-    expect((await alice.query(fns.teams.myTeams, {})).teams).toEqual(["engineering", "operators"]);
-    expect((await owner.query(fns.teams.listMemberships, {})).memberships).toEqual([
+    expect((await t.query(fns.teams.myTeams, alice)).teams).toEqual(["engineering", "operators"]);
+    expect((await t.query(fns.teams.listMemberships, owner)).memberships).toEqual([
       { account: "acct-alice", teams: ["engineering", "operators"] },
       { account: "acct-owner", teams: [ADMIN_TEAM] },
     ]);
 
     // Last-admin protection and unknown team rejection.
-    await expect(owner.mutation(fns.teams.setMemberTeams, { account: "acct-owner", teams: ["engineering"] })).rejects.toThrow(/LastAdminRefused/);
-    await expect(owner.mutation(fns.teams.setMemberTeams, { account: "acct-bob", teams: ["unknown-team"] })).rejects.toThrow(/TeamNotFound/);
+    await expect(
+      t.mutation(fns.teams.setMemberTeams, {
+        ...owner,
+        account: "acct-owner",
+        teams: ["engineering"],
+      }),
+    ).rejects.toThrow(/LastAdminRefused/);
+    await expect(
+      t.mutation(fns.teams.setMemberTeams, {
+        ...owner,
+        account: "acct-bob",
+        teams: ["unknown-team"],
+      }),
+    ).rejects.toThrow(/TeamNotFound/);
 
     // Initialize keys and create passkey as admin.
     await t.action(fns.keys.initialize, {});
-    const npmPasskey = await owner.action(fns.keys.createPasskey, { rpId: "www.npmjs.com" });
+    const npmPasskey = await t.action(fns.keys.createPasskey, {
+      ...owner,
+      rpId: "www.npmjs.com",
+    });
 
     // Alice (`engineering` + `operators`) can read keys & connectors, but cannot sign keys or manage connectors.
-    expect((await alice.query(fns.keys.listPasskeys, {})).length).toBe(1);
-    const groups = await alice.query(fns.connectors.groups, {});
+    expect((await t.query(fns.keys.listPasskeys, alice)).length).toBe(1);
+    const groups = await t.query(fns.connectors.groups, alice);
     expect(groups.canConnect).toBe(false);
-    const discovered = await alice.query(fns.connectors.discover, {});
+    const discovered = await t.query(fns.connectors.discover, alice);
     expect(discovered.status).toBe("discovered");
     if (discovered.status === "discovered") expect(discovered.canManage).toBe(false);
     await expect(
-      alice.action(fns.keys.signPasskeyAssertion, {
+      t.action(fns.keys.signPasskeyAssertion, {
+        ...alice,
         rpId: "www.npmjs.com",
         credentialId: npmPasskey.credentialId,
         signedBytes: assertionFor("www.npmjs.com"),
       }),
     ).rejects.toThrow(/KeyAccessRefused/);
-    await expect(alice.action(fns.keys.signWithSshKey, { data: new Uint8Array([1, 2, 3]).buffer })).rejects.toThrow(/KeyAccessRefused/);
+    await expect(
+      t.action(fns.keys.signWithSshKey, {
+        ...alice,
+        data: new Uint8Array([1, 2, 3]).buffer,
+      }),
+    ).rejects.toThrow(/KeyAccessRefused/);
 
     // Seed a GitHub connection and sync IaC resource grants into the connector.
     const connectionId = await t.mutation(githubComponent.connection.seed, {
@@ -474,7 +496,8 @@ describe("teams Convex functions and permission enforcement", () => {
     expect(syncResult.synced).toEqual([{ team: "engineering", mount: "github", connection: connectionId, grants: 2 }]);
 
     // Alice calls `connectors:call` on both declared core repositories -> routed through `team:engineering`!
-    const orgRepoResult = await alice.action(fns.connectors.call, {
+    const orgRepoResult = await t.action(fns.connectors.call, {
+      ...alice,
       connection: `github:${connectionId}`,
       module: "repositories",
       function: "get",
@@ -485,7 +508,8 @@ describe("teams Convex functions and permission enforcement", () => {
       resource: { id: "jive-sh/organization", holderUsed: teamHolder("engineering") },
     });
 
-    const abstractRepoResult = await alice.action(fns.connectors.call, {
+    const abstractRepoResult = await t.action(fns.connectors.call, {
+      ...alice,
       connection: `github:${connectionId}`,
       module: "repositories",
       function: "get",
@@ -497,7 +521,8 @@ describe("teams Convex functions and permission enforcement", () => {
     });
 
     // Undeclared repository is refused.
-    const otherRepoResult = await alice.action(fns.connectors.call, {
+    const otherRepoResult = await t.action(fns.connectors.call, {
+      ...alice,
       connection: `github:${connectionId}`,
       module: "repositories",
       function: "get",
@@ -506,9 +531,13 @@ describe("teams Convex functions and permission enforcement", () => {
     expect(Schema.is(Schema.Struct({ status: Schema.Literal("refused") }))(otherRepoResult)).toBe(true);
 
     // Promote Bob to admin, then Bob removes Alice -> Alice immediately loses access.
-    await owner.mutation(fns.teams.setMemberTeams, { account: "acct-bob", teams: [ADMIN_TEAM] });
-    await bob.mutation(fns.teams.removeMember, { account: "acct-alice" });
-    await expect(alice.query(fns.keys.listPasskeys, {})).rejects.toThrow(/KeyAccessRefused/);
+    await t.mutation(fns.teams.setMemberTeams, {
+      ...owner,
+      account: "acct-bob",
+      teams: [ADMIN_TEAM],
+    });
+    await t.mutation(fns.teams.removeMember, { ...bob, account: "acct-alice" });
+    await expect(t.query(fns.keys.listPasskeys, alice)).rejects.toThrow(/KeyAccessRefused/);
   });
 
   test("syncs admin and operators grants for renovate compute workers and wildcard maple observability metrics and routes connectors:on through them", async () => {
@@ -517,7 +546,7 @@ describe("teams Convex functions and permission enforcement", () => {
 
     const t = convexTest(schema, {
       "./app/_generated/api.ts": async () => ({}),
-      "./app/teams.ts": async () => teams,
+      ...sessionModules,
       "./app/keys.ts": async () => keys,
       "./app/connectors.ts": async () => connectors,
       "./app/repositoryAccounts.ts": async () => repositoryAccounts,
@@ -772,11 +801,19 @@ describe("teams Convex functions and permission enforcement", () => {
       }),
     });
 
-    const owner = t.withIdentity(person("acct-owner", "owner"));
-    const operator = t.withIdentity(person("acct-operator", "member"));
-    const engineer = t.withIdentity(person("acct-engineer", "member"));
-    await owner.mutation(fns.teams.setMemberTeams, { account: "acct-operator", teams: ["operators"] });
-    await owner.mutation(fns.teams.setMemberTeams, { account: "acct-engineer", teams: ["engineering"] });
+    const owner = await adminSession(t, { account: "acct-owner" });
+    const operator = await session(t, { account: "acct-operator" });
+    const engineer = await session(t, { account: "acct-engineer" });
+    await t.mutation(fns.teams.setMemberTeams, {
+      ...owner,
+      account: "acct-operator",
+      teams: ["operators"],
+    });
+    await t.mutation(fns.teams.setMemberTeams, {
+      ...owner,
+      account: "acct-engineer",
+      teams: ["engineering"],
+    });
 
     const doConnectionId = await t.mutation(computeComponent.connection.seed, {
       organization,
@@ -799,7 +836,8 @@ describe("teams Convex functions and permission enforcement", () => {
 
     // Admin and operators can create & list workers in the `renovate` pool; engineering is refused.
     expect(
-      await owner.action(fns.connectors.on, {
+      await t.action(fns.connectors.on, {
+        ...owner,
         provider: "compute",
         resource: "worker",
         action: "create",
@@ -810,7 +848,8 @@ describe("teams Convex functions and permission enforcement", () => {
       result: { status: "created", resource: { id: "renovate/runner", holderUsed: teamHolder(ADMIN_TEAM) } },
     });
     expect(
-      await operator.action(fns.connectors.on, {
+      await t.action(fns.connectors.on, {
+        ...operator,
         provider: "compute",
         resource: "worker",
         action: "list",
@@ -821,7 +860,8 @@ describe("teams Convex functions and permission enforcement", () => {
       result: { status: "listed", holderUsed: teamHolder("operators") },
     });
     expect(
-      await engineer.action(fns.connectors.on, {
+      await t.action(fns.connectors.on, {
+        ...engineer,
         provider: "compute",
         resource: "worker",
         action: "create",
@@ -831,7 +871,8 @@ describe("teams Convex functions and permission enforcement", () => {
 
     // Admin and operators can read metrics in any namespace (wildcard `*`) on maple; engineering is refused.
     expect(
-      await owner.action(fns.connectors.on, {
+      await t.action(fns.connectors.on, {
+        ...owner,
         provider: "observability",
         resource: "metric",
         action: "list",
@@ -842,7 +883,8 @@ describe("teams Convex functions and permission enforcement", () => {
       result: { status: "listed", items: [{ id: "cicd/runs", holderUsed: teamHolder(ADMIN_TEAM) }] },
     });
     expect(
-      await operator.action(fns.connectors.on, {
+      await t.action(fns.connectors.on, {
+        ...operator,
         provider: "observability",
         resource: "metric",
         action: "list",
@@ -853,7 +895,8 @@ describe("teams Convex functions and permission enforcement", () => {
       result: { status: "listed", items: [{ id: "cicd/runs", holderUsed: teamHolder("operators") }] },
     });
     expect(
-      await engineer.action(fns.connectors.on, {
+      await t.action(fns.connectors.on, {
+        ...engineer,
         provider: "observability",
         resource: "metric",
         action: "list",

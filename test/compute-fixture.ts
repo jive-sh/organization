@@ -7,7 +7,8 @@ import { convexTest } from "convex-test";
 import { defineSchema, internalActionGeneric, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { Array, Option, Record, Schema } from "effect";
-import { newWorkerSigningKey } from "jive-abstract-organization/app/index.js";
+import { sessionModules, workerClient } from "./sessions";
+import { SESSION_SYNC_SECRET_VARIABLE } from "jive-abstract-organization/app/index.js";
 import { computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { compute } from "jive-resource-provider-compute";
 import manifest from "../package.json";
@@ -21,7 +22,7 @@ import { NOTHING } from "./answers";
 
 /**
  * The installed launcher, workflows and proof, on a fake DigitalOcean connector. Only the provider is simulated: the
- * launcher signs a short-lived token with an ephemeral test key, and nothing leaves this process.
+ * worker uses the session the launcher handed to the connector, and nothing leaves this process.
  */
 
 export const workflow = "computeMountCheck";
@@ -34,7 +35,8 @@ export const MOUNT = "computeDigitalOcean";
 export const localConnection = connection.slice(`${MOUNT}:`.length);
 export const pool = "jive-compute-test";
 export const share = `${pool}/data`;
-export const issuer = "https://fixture.convex.site";
+const siteUrl = "https://fixture.convex.site";
+
 export const leaseMs = 60_000;
 
 export const begin = makeFunctionReference<"mutation">("computeProof:begin");
@@ -61,15 +63,17 @@ const Taken = Schema.Struct({ run: Schema.String, step: Schema.String, task: Sch
 
 const grantValidator = v.object({ resourceType: v.string(), permission: v.string(), instance: v.string(), immutableId: v.optional(v.string()) });
 
+export function configureComputeSessions() {
+  process.env["CONVEX_SITE_URL"] = siteUrl;
+  process.env["CONVEX_CLOUD_URL"] = "https://fixture.convex.cloud";
+  process.env[SESSION_SYNC_SECRET_VARIABLE] = crypto.randomUUID();
+}
+
 /** Nothing is kept of the environment a test changes. */
-export function withWorkerSigning() {
-  const names = ["CONVEX_SITE_URL", "CONVEX_CLOUD_URL", "WORKER_SIGNING_KEY"];
+export function withComputeSessions() {
+  const names = ["CONVEX_SITE_URL", "CONVEX_CLOUD_URL", SESSION_SYNC_SECRET_VARIABLE];
   const before = Record.getSomes(Record.fromEntries(names.map((name) => [name, Option.fromUndefinedOr(process.env[name])])));
-  beforeEach(async () => {
-    process.env["CONVEX_SITE_URL"] = issuer;
-    process.env["CONVEX_CLOUD_URL"] = "https://fixture.convex.cloud";
-    process.env["WORKER_SIGNING_KEY"] = await newWorkerSigningKey();
-  });
+  beforeEach(configureComputeSessions);
   afterEach(() => {
     for (const name of names) delete process.env[name];
     Object.assign(process.env, before);
@@ -87,7 +91,9 @@ export async function fixture({
   /** Filled with each set of permissions the proof's workflow is granted. */
   readonly proofGrants: Array<ReadonlyArray<string>>;
 }) {
+  const sessions = new Map<string, string>();
   const t = convexTest(schema, {
+    ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
     "./app/computeProof.ts": async () => computeProof,
     "./app/workers.ts": async () => workers,
@@ -181,6 +187,7 @@ export async function fixture({
             }
           } else expect(spec.filesystems).toEqual([]);
           if (creators.has(name) && !owns(caller.holder, name)) return { status: "refused", reason: "different creator" };
+          sessions.set(name, Option.getOrThrow(Record.get(spec.environment, "JIVE_ORG_SESSION_TOKEN")));
           creators.set(name, caller.holder);
           lifecycle.push("createBound " + name);
           return { status: "ready", resource: resourceOf(name, false) };
@@ -230,22 +237,16 @@ export async function fixture({
     });
   }
   if (withProofBindings) await t.mutation(bind, { workflow, resource: "inputs", connection, instance: share, immutableId: reservedShareId });
-  return Object.assign(t, { lifecycle, placement });
+  return Object.assign(t, { lifecycle, placement, sessions });
 }
 export type Fixture = Awaited<ReturnType<typeof fixture>>;
 /** The proof begins with nothing bound to its input. */
 export const unbound = () => fixture({ withProofBindings: false, attachments: [localConnection], proofGrants: [] });
 
-/** What the worker `id` may call, with the token the launcher signs for it. */
+/** Use the session delivered to this machine by the real launcher. */
 export const machine = (t: Fixture, id: string) =>
-  t.withIdentity({
-    issuer,
-    subject: `compute:${id}`,
-    organization: "jive-sh",
-    purpose: "work",
-    device: `compute:${id}`,
-    deviceName: id,
-    workflows: [workflow],
+  workerClient(t, {
+    sessionToken: Option.getOrThrow(Option.fromUndefinedOr(t.sessions.get(id))),
   });
 
 /** Has the launcher start the machine of the proof's next step, and the machine take the step. */

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { lineIdOf } from "@jive-sh/workflow-platform";
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js";
 import platformSchema from "@jive-sh/workflow-platform/component/schema.ts";
-import { convexTest } from "convex-test";
+import { convexTest, type TestConvex } from "convex-test";
 import { actionGeneric, defineSchema, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { Array, Effect, Option, Record as Records, Schema } from "effect";
@@ -13,12 +13,12 @@ import { metricBatchItem, type MetricBatchItem } from "jive-resource-provider-ob
 import * as computeProof from "../src/convex/computeProof";
 import * as connectors from "../src/convex/connectors";
 import http from "../src/convex/http";
-import { organization, workflowNames } from "../src/convex/installed";
+import { workflowNames } from "../src/convex/installed";
 import schema from "../src/convex/schema";
 import * as workers from "../src/convex/workers";
 import * as installation from "../src/convex/workflows";
 import { at, recordOf } from "./answers";
-import { issuer, withWorkerSigning } from "./compute-fixture";
+import { adminSession, sessionModules, workerClient, syncEvent } from "./sessions";
 import { offers, platformModules } from "./refinement-platform";
 import recording from "./skill-refinement-0.9.1.json";
 
@@ -53,7 +53,6 @@ const LEGACY_562_HOOKS = { startSubWorkflowTasks: "start", subWorkflowTaskEnded:
 const lineOf = ({ step, endState, next }: Pick<Kind, "step" | "endState" | "next">) => lineIdOf({ from: { step, endState }, to: { step: next } });
 const sha = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 
-withWorkerSigning();
 beforeEach(() => {
   setSystemTime();
 });
@@ -70,11 +69,10 @@ interface RecordedGrant {
 }
 
 interface TelemetryFixture {
-  readonly t: ReturnType<typeof convexTest>;
+  readonly t: TestConvex<typeof schema>;
   readonly component: ComponentApi;
   readonly tasks: ReadonlyArray<string>;
-  readonly device: ReturnType<ReturnType<typeof convexTest>["withIdentity"]>;
-  readonly intake: ReturnType<ReturnType<typeof convexTest>["withIdentity"]>;
+  readonly device: ReturnType<typeof workerClient>;
   readonly ingested: Array<{ readonly id: string; readonly metrics: ReadonlyArray<MetricBatchItem> }>;
   readonly attempts: { count: number };
   readonly activeGrants: Map<string, ReadonlyArray<RecordedGrant>>;
@@ -97,6 +95,7 @@ async function organizationFrom562(
   const attempts = { count: 0 };
 
   const t = convexTest(schema, {
+    ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
     "./app/computeProof.ts": async () => computeProof,
     "./app/connectors.ts": async () => connectors,
@@ -211,22 +210,13 @@ async function organizationFrom562(
   }
   await t.mutation(component.workflows.setPaused, { workflow, paused: false });
 
-  const baseIdentity = {
-    issuer,
-    subject: "owner",
-    organization,
-    workerKind: "managed",
-    device: "laptop",
-    deviceName: "laptop",
-    workflows: [workflow],
-  };
+  const device = workerClient(t, await adminSession(t, { account: "owner", deviceId: "laptop" }));
 
   return {
     t,
     component,
     tasks,
-    device: t.withIdentity({ ...baseIdentity, purpose: "work" }),
-    intake: t.withIdentity({ ...baseIdentity, purpose: "intake" }),
+    device,
     ingested,
     attempts,
     activeGrants,
@@ -507,7 +497,7 @@ describe.each<MapleMode>(["accept", "fail"])("5.6.2 → 5.8.0 real emitStepTelem
       );
 
     // 1. Add feedback item -> take -> normal fail -> retry -> outside fail -> retry -> complete (notUsable -> parked).
-    const addResp = await fixture.intake.fetch("/worker/feedback", {
+    const addResp = await fixture.device.fetch("/worker/feedback", {
       method: "POST",
       body: JSON.stringify({ item: "2026-12-28T18-00-00-telemetry-item", text: "feedback to exercise lifecycle" }),
     });
@@ -527,6 +517,8 @@ describe.each<MapleMode>(["accept", "fail"])("5.6.2 → 5.8.0 real emitStepTelem
 
     // Advance past retry delay and re-take.
     setSystemTime(Date.now() + 600_000);
+    await syncEvent(fixture.t, { kind: "heartbeat" });
+
     const taken2 = Option.getOrThrow(await takeCalibrate());
     expect(at(taken2, "task", "id")).toBe(task1);
     await fixture.flushTelemetry();
@@ -540,6 +532,7 @@ describe.each<MapleMode>(["accept", "fail"])("5.6.2 → 5.8.0 real emitStepTelem
     await fixture.flushTelemetry();
 
     setSystemTime(Date.now() + 600_000);
+    await syncEvent(fixture.t, { kind: "heartbeat" });
     const taken3 = Option.getOrThrow(await takeCalibrate());
     expect(at(taken3, "task", "id")).toBe(task1);
     await fixture.device.mutation(ofWorkers("complete"), {
@@ -570,14 +563,14 @@ describe.each<MapleMode>(["accept", "fail"])("5.6.2 → 5.8.0 real emitStepTelem
     expect(at(await fixture.read(task1), "endedAs")).toBe("judgeNotCalibrated");
 
     // 3. Add a second item and withdraw it via POST /worker/feedback/retract (which calls workers:withdrawTask).
-    const addResp2 = await fixture.intake.fetch("/worker/feedback", {
+    const addResp2 = await fixture.device.fetch("/worker/feedback", {
       method: "POST",
       body: JSON.stringify({ item: "2026-12-28T18-01-00-retract-item", text: "feedback to withdraw" }),
     });
     expect(addResp2.status).toBe(200);
     const task2 = String(at(await addResp2.json(), "task"));
 
-    const retractResp = await fixture.intake.fetch("/worker/feedback/retract", {
+    const retractResp = await fixture.device.fetch("/worker/feedback/retract", {
       method: "POST",
       body: JSON.stringify({ item: "2026-12-28T18-01-00-retract-item" }),
     });

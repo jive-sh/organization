@@ -3,7 +3,8 @@ import { convexTest } from "convex-test";
 import { defineSchema, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { Array, Option } from "effect";
-import { WORKER_ISSUER } from "jive-abstract-organization/app/index.js";
+import { deriveOrgSessionToken } from "jive-abstract-organization/app/index.js";
+import { adminSession, session, sessionModules, syncEvent } from "./sessions";
 import * as npmTrust from "../src/convex/npmTrust";
 import audited from "../src/convex/npmTrustTargets.json";
 import { organization } from "../src/convex/organization";
@@ -20,7 +21,8 @@ interface Listed {
   readonly environment: string;
   readonly verified: boolean;
 }
-const list = makeFunctionReference<"query", Record<string, never>, Readonly<Record<string, ReadonlyArray<Listed>>>>("npmTrust:list");
+const list = makeFunctionReference<"query", { sessionToken: string }, Readonly<Record<string, ReadonlyArray<Listed>>>>("npmTrust:list");
+
 const eligible = makeFunctionReference<"query", { connection: string }, ReadonlyArray<Target & { readonly verified: boolean }>>("npmTrust:eligible");
 
 interface Target {
@@ -48,7 +50,11 @@ const first = auditedNamed("@jive-sh/jive");
 const second = auditedNamed("@jive-sh/server-client");
 
 function fixture(connections: ReadonlyArray<string> = ["one"]) {
-  const t = convexTest(schema, { "./app/_generated/api.ts": async () => ({}), "./app/npmTrust.ts": async () => npmTrust });
+  const t = convexTest(schema, {
+    ...sessionModules,
+    "./app/_generated/api.ts": async () => ({}),
+    "./app/npmTrust.ts": async () => npmTrust,
+  });
   t.registerComponent(MOUNT, defineSchema({}), {
     "./npm/_generated/api.ts": async () => ({}),
     "./npm/connection.ts": async () => ({
@@ -74,7 +80,6 @@ function fixture(connections: ReadonlyArray<string> = ["one"]) {
       }),
     }),
   });
-  const person = (role: string, of = organization) => t.withIdentity({ issuer: WORKER_ISSUER, subject: "account-1", organization: of, role });
   /** The repository as the pipelines and owners left it: its name now, and the npm account it uses. */
   const observe = (repository: { readonly id: string; readonly name: string }, ...connection: ReadonlyArray<string>) =>
     t.run(async (ctx) => {
@@ -82,7 +87,7 @@ function fixture(connections: ReadonlyArray<string> = ["one"]) {
       for (const one of connection) await ctx.db.insert("repositoryConnectorAccounts", { mount: MOUNT, repositoryId: repository.id, connection: one });
     });
   const names = async (connection: string): Promise<ReadonlyArray<string>> => (await t.query(eligible, { connection })).map(({ packageName }) => packageName);
-  return { t, person, observe, names };
+  return { t, observe, names };
 }
 const nameOf = ({ repository }: Target) => `${repository.owner}/${repository.name}`;
 const ALL = audited.map(({ packageName }) => packageName);
@@ -90,8 +95,9 @@ const without = (...left: ReadonlyArray<Target>) => ALL.filter((name) => !left.s
 
 describe("the packages", () => {
   test("are listed for an owner by name, each account's own, and for nobody else", async () => {
-    const { t, person } = fixture(["one"]);
-    const listed = await person("owner").query(list, {});
+    const { t } = fixture(["one"]);
+    const owner = await adminSession(t, { account: "account-1" });
+    const listed = await t.query(list, owner);
     expect(Object.keys(listed)).toEqual([`${MOUNT}:one`]);
     const rows = Object.values(listed).flat();
     expect(rows.map(({ packageName }) => packageName)).toEqual([...ALL].sort((a, b) => a.localeCompare(b)));
@@ -104,7 +110,19 @@ describe("the packages", () => {
         verified: true,
       },
     ]);
-    for (const anyone of [t, person("member"), person("owner", "acme"), person("admin")]) expect(await anyone.query(list, {})).toEqual({});
+    const member = await session(t, { account: "member" });
+    const otherOrg = {
+      sessionToken: await deriveOrgSessionToken("account-1", "acme"),
+    };
+    for (const anyone of [member, otherOrg, { sessionToken: "jive_org_unknown" }]) expect(await t.query(list, anyone)).toEqual({});
+    await syncEvent(t, {
+      kind: "revokeAccount",
+      accountId: "account-1",
+      revokedAt: Date.now(),
+    });
+    expect(await t.query(list, owner)).toEqual({});
+
+    await expect(t.query(makeFunctionReference<"query">("npmTrust:list"), {})).rejects.toThrow(/sessionToken/);
   });
 
   test("can be trusted for a connection of the organization only", async () => {

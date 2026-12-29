@@ -9,7 +9,7 @@ import { repositoryAccounts } from "./repositoryAccounts";
  * The functions over the organization's connectors. `connections` (the organization's own inventory),
  * `serverEnvironment`, `configurePasskeySigners`, `signPasskey`, `runDeploySetup`, `removeResource` and `sealForImport` are
  * internal.
- * `call`, `issue` and `allow` are public, for a job the CI gate lets in (`auth.config.ts`) or a person Jive signed a token for, and each connector
+ * `call`, `issue` and `allow` are public, for people with synced sessions and, via the HTTP gate, verified CI jobs, and each connector
  * checks the caller's grant before it acts; `caller` says who the server takes the caller for, which the deploy checks
  * with its own job's token. `groups`, `request`, `startSignIn`, `pollSignIn`, `disconnect` and `completeSetupStep`
  * are the app's Connectors flow, for the organization's people. `discover`, `connect`, `pollConnect`, `disconnect`,

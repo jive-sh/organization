@@ -25,8 +25,8 @@ or the organization runs it (self-hosted), as the organization chose when it was
     choice in package order wins. An agent that also needs Jev must offer both. The five names in
     `workerModelResources` in `src/convex/installed.ts` apply only to Skill refinement and grant no remote
     connector access. Members can see the latest unexpired report for their own account. A saved report cannot
-    authorize a claim. The managed worker grant
-    at `/worker/token` names only `skillRefinement`; the workflow platform starts a timer turn only while no earlier
+    authorize a claim. A local worker needs a synced session and team permission to take work or submit feedback.
+    The workflow platform starts a timer turn only while no earlier
     turn of that timer waits to be taken, and shows the workflow's description, from its diagram, at the top of its
     page. Since 0.14.0 a step Claude or Jev could not do fails its run as an outside failure: `workers:fail` passes the
     worker's `outside` on (jive-abstract-organization 0.26.0), and workflow platform 2.5.0 counts it as no try and keeps
@@ -109,7 +109,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
     via `maple`'s `dashboards` resource (tracking its ID and version in `observabilityDashboards` via `by_key`),
     organizing panels into three sections: Convex Deployments (Stream 1), CI Pipeline Timings (Stream 2), and Workflow
     Step Timings (Stream 3).
-- `workflowView.ts` is what a member sees of the workflows, with the token Jive's server signs for them: `list`, every
+- `workflowView.ts` is what a member sees of the workflows, with their synced organization session: `list`, every
   installed workflow with its counts and registered package, and the reads the Jive app's diagram makes (`workflow`, `activityRuntime`, `counts`, `tasksAt`,
   `stepStats`, `stepRuns`, `task`), an owner's `setBudgets`, and the organization's spending limit: a member reads it
   (`spendingLimit`) and an owner sets it (`setSpendingLimit`). While the newest reading of what the organization has spent
@@ -128,7 +128,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
   0.35.0), the strictly internal `connectors:removeResource` (`jive-abstract-organization` 0.57.0), with which the
   deployment's admin removes one resource as the organization, such as unpublishing one npm package through
   `packageRegistryNpm`'s `packages.remove`, and the functions a job of
-  one of jive-sh's repositories, or a person Jive signed a token for, calls on its connectors (`connectors:call`,
+  one of jive-sh's repositories, or a person with a synced session, calls on its connectors (`connectors:call`,
   `connectors:issue`, an owner's `connectors:allow`). It also exports the generic CLI v2 connector surface introduced in
   `jive-abstract-organization` 0.34.0 (`connectors:discover`, `connectors:connect`, `connectors:pollConnect`,
   `connectors:disconnect`, `connectors:on`, `connectors:setProviderDefault`, `connectors:clearProviderDefault`,
@@ -164,17 +164,14 @@ or the organization runs it (self-hosted), as the organization chose when it was
   ([jive-sh/app#13](https://github.com/jive-sh/app/pull/13)) have been removed.
 - The workflow platform starts workers through the existing `computeDigitalOcean` connector. On activation,
   the platform schedules `computeLauncher:wake` once per minute. Each wake starts a launch turn and schedules the next wake. The app supplies the installed workflows, bindings and
-  token issuer. The platform records each launch in `computeLaunches`, counts live workers against the workflow’s limits,
-  and reconciles their state and removal through the connector. Each worker calls `workers.ts` with a token
-  signed for that worker and its workflow. The organization keeps the signing key in `WORKER_SIGNING_KEY`,
-  publishes the public key at `/.well-known/organization-worker-jwks.json` and stores run files at `/worker/files`.
+  worker sessions. The platform records each launch in `computeLaunches`, counts live workers against the workflow’s limits,
+  and reconciles their state and removal through the connector. Each compute worker calls `workers.ts` with a session
+  bound to its live launch and workflow. Workers read and write run files at `/worker/files`.
   A step that lists a declared resource reaches it with `workers:resourceCall`, which runs one function of the connector the resource is
   bound to, as the step's workflow, through `workflows:callResource` (jive-abstract-organization 0.14.0).
-- `auth.config.ts` is the CI gate: it trusts GitHub Actions ID tokens for `jive-organization:jive-sh` and Jive's tokens
-  for the same audience, and the abstract lets in only a deploy job of Jive's shared pipeline on `main` of a repository
-  of jive-sh's GitHub owner, after a push or a manual run. Convex evaluates it within one second when the app is pushed,
-  so it imports only `organization.ts` (the organization's name) and the abstract's `app/auth-config.js`, never
-  `installed.ts`, which loads every connector package.
+- `auth.config.ts` has no Convex identity providers. Jive pushes session updates to `/jive/session-sync`.
+  People pass the derived organization session as `sessionToken`. The server checks its hash, expiry, revocation,
+  sync freshness and local team permissions. The CI HTTP routes verify GitHub Actions ID tokens separately.
 - `jive.organization.name` in `package.json` names the Jive organization whose server this app is deployed to. Its
   deploy job gets the server's address and key from Jive, so the repository holds no secret for it. The deploy gives
   the server its `CONNECTION_KEY` once, sets the gate's GitHub owner from its own job, and checks that the gate
@@ -200,7 +197,7 @@ connection. The workflow declares only `mount` on it. The normal queue remains a
 proof setup, execution, cleanup and recovery.
 
 The previous installation used the launcher only for `computeCheck`. `skillRefinement` uses managed
-workers. Its intake and worker token routes remain unchanged. `commandDocMaintenance`,
+workers. They submit and retract feedback at `/worker/feedback` and `/worker/feedback/retract`. `commandDocMaintenance`,
 `commandDocMaintenanceHourly` and `commentAnswering` have no machine declaration.
 
 ### Run one computeCheck task
@@ -253,9 +250,8 @@ once the connection works again.
    removal. Keep the existing attachment and grants through cleanup. To abort before migration,
    revert the fence and deploy the legacy revision through the same workflow.
 3. Replace the staging revision directly, removing its fence and scripts in the same deployment.
-   Retain the connector mount and connection ID, launch history, worker records and signing key.
-   This removes the application cron. An old worker can heartbeat and finish
-   a run it owns. It cannot take another run. Its slot remains occupied until removal. For a new worker,
+   Retain the connector mount and connection ID, launch history and worker records.
+   Drain workers that lack launch-bound sessions before the upgrade. For a new worker,
    the organization checks the authenticated device, deadline, step, assignment and current bindings in the
    take transaction, including direct API calls.
 4. After pushing the component, the deployer invokes the internal `computeLauncher:prepare` mutation.
@@ -311,4 +307,4 @@ type `any` fail it.
 against the anonymous local deployment `convex dev` writes to `.env.local`, and refuses any other.
 Start one with `CONVEX_AGENT_MODE=anonymous bunx convex dev` first. The test pushes the app to that local backend the way
 the deploy pushes to a self-hosted server, then checks that no one without its key can call any internal function, and
-that the public ones refuse a caller with no token.
+that the public ones refuse a caller with an unrecognized session.

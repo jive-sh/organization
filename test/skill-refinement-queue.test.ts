@@ -10,14 +10,13 @@ import { managedWorkerServices, managedWorkerTurn } from "jive-agentic-workflow-
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import * as computeProof from "../src/convex/computeProof";
 import http from "../src/convex/http";
-import { organization } from "../src/convex/organization";
 import schema from "../src/convex/schema";
 import { isKnownKind, leavesKnownKinds } from "../src/convex/skillRefinementUpgrade";
 import * as workers from "../src/convex/workers";
 import * as installation from "../src/convex/workflows";
 import { skillRefinement as v08 } from "../.files/legacy/v08/generated/workflows";
 import { at, recordOf } from "./answers";
-import { issuer, withWorkerSigning } from "./compute-fixture";
+import { adminSession, sessionModules, workerClient } from "./sessions";
 import { offers, platformModules } from "./refinement-platform";
 import recording from "./skill-refinement-0.9.1.json";
 
@@ -47,7 +46,6 @@ const graphOf091 = { ...skillRefinement.graph, endStates: skillRefinement.graph.
 const hooks = { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" };
 const lineOf = ({ step, endState, next }: Pick<Kind, "step" | "endState" | "next">) => lineIdOf({ from: { step, endState }, to: { step: next } });
 const sha = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
-withWorkerSigning();
 beforeEach(() => {
   setSystemTime();
 });
@@ -59,6 +57,7 @@ async function organizationWith(
   registered = REGISTERED,
 ) {
   const t = convexTest(schema, {
+    ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
     "./app/computeProof.ts": async () => computeProof,
     "./app/http.ts": async () => ({ default: http }),
@@ -83,19 +82,10 @@ async function organizationWith(
     );
     tasks.push(made);
   }
-  const worker = {
-    issuer,
-    subject: "owner",
-    organization,
-    purpose: "work",
-    workerKind: "managed",
-    device: "laptop",
-    deviceName: "laptop",
-    workflows: [workflow],
-  };
+  const device = workerClient(t, await adminSession(t, { account: "owner", deviceId: "laptop" }));
   return {
     tasks,
-    device: t.withIdentity(worker),
+    device,
     change: () => t.mutation(makeFunctionReference<"mutation", { workflow: string; hooks: typeof hooks }>("workflows:registerOne"), { workflow, hooks }),
     read: (task: string): Promise<unknown> => t.query(component.tasks.get, { task }),
     registered: async () => Option.getOrThrow(Option.fromNullOr(await t.query(component.workflows.get, { workflow }))),

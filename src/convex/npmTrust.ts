@@ -54,9 +54,9 @@ const npm = Option.getOrThrow(Option.filter(Option.fromNullishOr<unknown>(compon
 const fullNameOf = ({ repository }: Pick<Target, "repository">) => `${repository.owner}/${repository.name}`;
 const isRenamed = (live: { readonly name: string }, target: Target) => live.name.toLowerCase() !== fullNameOf(target).toLowerCase();
 
-/** Whether an organization admin (or legacy owner during Phase 1 bootstrap) asks. */
-async function isOwner(ctx: Pick<GenericQueryCtx<DataModel>, "auth" | "db">, maybeSessionToken: Option.Option<string>) {
-  const answer = await resolvePersonCaller(ctx, { organization, maybeSessionToken });
+/** Only accounts with permission to manage connectors can see the trust targets. */
+async function canManageConnectors(ctx: Pick<GenericQueryCtx<DataModel>, "db">, sessionToken: string) {
+  const answer = await resolvePersonCaller(ctx, { organization, sessionToken });
   if (answer.status !== "allowed") return false;
   return authorizePersonCapability(ctx, {
     organization,
@@ -96,9 +96,9 @@ export const eligible = internalQuery({
 });
 
 export const list = query({
-  args: { sessionToken: v.optional(v.string()) },
+  args: { sessionToken: v.string() },
   handler: async (ctx, args) => {
-    if (!(await isOwner(ctx, Option.fromUndefinedOr(args.sessionToken)))) return {};
+    if (!(await canManageConnectors(ctx, args.sessionToken))) return {};
     const accounts = await ctx.runQuery(npm.connection.forOrganization, { organization });
     const lists = await Promise.all(
       accounts.map(

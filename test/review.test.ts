@@ -1,3 +1,4 @@
+import { session, sessionModules } from "./sessions";
 import { expect, test } from "bun:test";
 import {
   componentsGeneric,
@@ -42,6 +43,7 @@ const isGraph = (graph: unknown): graph is WorkflowGraph => Predicate.hasPropert
 test("comment answering registers the original worker and diagram without a style classifier", async () => {
   const workflow = "commentAnswering";
   const t = convexTest(schema, {
+    ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
     "./app/workflows.ts": async () => installation,
     "./app/workflowView.ts": async () => workflowView,
@@ -65,8 +67,8 @@ test("comment answering registers the original worker and diagram without a styl
       addedAt: Date.now(),
     });
   });
-  const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" });
-  const registered: unknown = await member.query(makeFunctionReference<"query">("workflowView:workflow"), { workflow });
+  const member = await session(t, { account: "member" });
+  const registered: unknown = await t.query(makeFunctionReference<"query">("workflowView:workflow"), { ...member, workflow });
   expect(at(registered, "package")).toEqual({
     name: "jive-agentic-workflow-comment-answering",
     version: "0.4.0",
@@ -99,6 +101,7 @@ test("only skill refinement uses review and a same-version registration preserve
   const workflow = skillRefinement.name;
   expect(installed.filter((definition) => Option.isSome(definition.maybeReview)).map((definition) => definition.name)).toEqual([workflow]);
   const t = convexTest(schema, {
+    ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
     "./app/workflows.ts": async () => installation,
     "./app/workflowView.ts": async () => workflowView,
@@ -183,16 +186,16 @@ test("only skill refinement uses review and a same-version registration preserve
       addedAt: Date.now(),
     });
   });
-  const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" });
+  const member = await session(t, { account: "member" });
   const registered = makeFunctionReference<"query">("workflowView:workflow");
   expect(skillRefinement.graph).toHaveProperty("title", "Skill refinement");
-  const current: unknown = await member.query(registered, { workflow });
+  const current: unknown = await t.query(registered, { ...member, workflow });
   expect(at(current, "graph")).toEqual(skillRefinement.graph);
   expect(at(current, "package")).toEqual(Option.getOrThrow(skillRefinement.package));
   const activity = makeFunctionReference<"query">("workflowView:activityRuntime");
   const args = { workflow, asOf: Date.now() };
-  await expect(t.query(activity, args)).rejects.toThrow("WorkflowAccessRefused");
-  const live = await member.query(activity, args);
+  await expect(t.query(activity, { ...args, sessionToken: "jive_org_unknown" })).rejects.toThrow("WorkflowAccessRefused");
+  const live = await t.query(activity, { ...args, ...member });
   expect(live).toMatchObject({
     workflow: { running: [{ id: first }], queued: [{ id: second }], windows: { 168: { completed: 0 } } },
     steps: {
@@ -204,7 +207,7 @@ test("only skill refinement uses review and a same-version registration preserve
   await finish(await draft(first), "winner");
   await finish(await take("install", first), "installed");
   expect(await read(first)).toMatchObject({ endedAs: "installed" });
-  expect(await member.query(activity, { workflow, asOf: Date.now() })).toMatchObject({
+  expect(await t.query(activity, { ...member, workflow, asOf: Date.now() })).toMatchObject({
     workflow: { running: [], queued: [{ id: second }], windows: { 168: { completed: 1 } } },
     steps: { judge: { windows: { 168: { completed: 1, finishedThrough: 1 } } } },
     ends: { installed: { windows: { 168: { completed: 1 } } } },
@@ -218,7 +221,7 @@ test("only skill refinement uses review and a same-version registration preserve
   const pending = await start(last);
   const retained = await Promise.all([read(first), read(second), read(last)]);
   await legacy();
-  expect(at(await member.query(registered, { workflow }), "graph")).toEqual(graph);
+  expect(at(await t.query(registered, { ...member, workflow }), "graph")).toEqual(graph);
   expect(await Promise.all([read(first), read(second), read(last)])).toEqual(retained);
   await finish(pending, "noWinner");
   expect(await read(last)).toMatchObject({ endedAs: "noWinner" });
@@ -231,6 +234,7 @@ test("only skill refinement uses review and a same-version registration preserve
 
 test("all seven installed definitions retain their identities, labeled queues and member-only measurements", async () => {
   const t = convexTest(schema, {
+    ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
     "./app/workflows.ts": async () => installation,
     "./app/workflowView.ts": async () => workflowView,
@@ -264,7 +268,7 @@ test("all seven installed definitions retain their identities, labeled queues an
       addedAt: Date.now(),
     });
   });
-  const member = t.withIdentity({ issuer: "https://api.jive.sh", subject: "member", organization, role: "member" });
+  const member = await session(t, { account: "member" });
   const graph = makeFunctionReference<"query">("workflowView:workflow");
   const activity = makeFunctionReference<"query">("workflowView:activityRuntime");
   const asOf = Date.now();
@@ -278,7 +282,7 @@ test("all seven installed definitions retain their identities, labeled queues an
     });
     await expect(t.query(graph, { workflow })).rejects.toThrow("WorkflowAccessRefused");
     await expect(t.query(activity, { workflow, asOf })).rejects.toThrow("WorkflowAccessRefused");
-    const registered: unknown = await member.query(graph, { workflow });
+    const registered: unknown = await t.query(graph, { ...member, workflow });
     expect(at(registered, "graph")).toEqual(definition.graph);
     expect(at(registered, "package")).toMatchObject({ name, version });
     const diagram = activityOfGraph(definition.graph);
@@ -286,7 +290,11 @@ test("all seven installed definitions retain their identities, labeled queues an
     for (const step of diagram.steps) {
       expect(diagram.edges.some((edge) => edge.from === step.id)).toBe(true);
     }
-    const runtime: unknown = await member.query(activity, { workflow, asOf });
+    const runtime: unknown = await t.query(activity, {
+      ...member,
+      workflow,
+      asOf,
+    });
     expect(at(runtime, "asOf")).toBe(asOf);
     for (const hours of [1, 24, 168]) {
       expect(at(runtime, "workflow", "windows", hours, "completed")).toBe(0);

@@ -8,9 +8,6 @@ import {
   installCiHttp,
   installSessionSyncHttp,
   lockCallback,
-  managedWorkerTokenHttp,
-  ORGANIZATION_WORKER_JWKS_PATH,
-  organizationWorkerJwks,
   workerHttp,
 } from "jive-abstract-organization/app/index.js";
 import { connectors, organization } from "./installed";
@@ -45,16 +42,6 @@ installCiHttp(http, {
   maybeLockPreparation: Option.some(lockCallback("dependencies")),
 });
 installSessionSyncHttp(http, { organization });
-// The compute workers: the key their tokens are checked with, and their runs' files.
-http.route({ path: ORGANIZATION_WORKER_JWKS_PATH, method: "GET", handler: organizationWorkerJwks });
-http.route({
-  path: "/worker/token",
-  method: "POST",
-  handler: managedWorkerTokenHttp({
-    organization,
-    workflows: { work: ["skillRefinement"], intake: ["skillRefinement"] },
-  }),
-});
 const workerRoutes = workerHttp(access, {
   runAllowed: internalReference<"query">("workers:runAllowed"),
   fileAllowed: internalReference<"query">("workers:fileAllowed"),

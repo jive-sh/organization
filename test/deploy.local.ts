@@ -95,6 +95,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       ])
         await expect(call()).rejects.toThrow("Could not find public function");
     }
+    const sessionToken = "jive_org_unrecognized";
     // A member reads the workflows and their proposals; anyone else is refused, and no one but the deployment writes a proposal.
     for (const [path, args] of [
       ["workflowView:list", {}],
@@ -106,20 +107,31 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       ["proposals:list", { workflow: "computeCheck" }],
       ["workflows:requirements", { workflow: "computeCheck" }],
     ] as const)
-      await expect(newClient().query(makeFunctionReference<"query">(path), args)).rejects.toThrow("WorkflowAccessRefused");
+      await expect(
+        newClient().query(makeFunctionReference<"query">(path), {
+          ...args,
+          sessionToken,
+        }),
+      ).rejects.toThrow("WorkflowAccessRefused");
     // Only an owner changes workflow controls.
-    await expect(newClient().mutation(makeFunctionReference<"mutation">("workflowView:setSpendingLimit"), { limit: 0 })).rejects.toThrow(
+    await expect(newClient().mutation(makeFunctionReference<"mutation">("workflowView:setSpendingLimit"), { sessionToken, limit: 0 })).rejects.toThrow(
       "WorkflowAccessRefused",
     );
-    await expect(newClient().mutation(makeFunctionReference<"mutation">("workflowView:setWorkflowPause"), { paused: true })).rejects.toThrow(
+    await expect(newClient().mutation(makeFunctionReference<"mutation">("workflowView:setWorkflowPause"), { sessionToken, paused: true })).rejects.toThrow(
       "WorkflowAccessRefused",
     );
-    await expect(newClient().mutation(makeFunctionReference<"mutation">("workflowView:setRunLimit"), { workflow: "computeCheck", limit: 2 })).rejects.toThrow(
-      "WorkflowAccessRefused",
-    );
-    // A worker's resource call needs a worker's token.
     await expect(
-      newClient().action(makeFunctionReference<"action">("workers:resourceCall"), { run: "x", resource: "source", module: "repositories", function: "get" }),
+      newClient().mutation(makeFunctionReference<"mutation">("workflowView:setRunLimit"), { sessionToken, workflow: "computeCheck", limit: 2 }),
+    ).rejects.toThrow("WorkflowAccessRefused");
+    // A worker's resource call needs a worker session.
+    await expect(
+      newClient().action(makeFunctionReference<"action">("workers:resourceCall"), {
+        sessionToken,
+        run: "x",
+        resource: "source",
+        module: "repositories",
+        function: "get",
+      }),
     ).rejects.toThrow("WorkerRefused");
     for (const path of ["proposals:put", "proposals:remove"])
       await expect(newClient().mutation(makeFunctionReference<"mutation">(path), {})).rejects.toThrow("Could not find public function");
@@ -143,6 +155,8 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "keys:_storeSshKey",
       "keys:_sshForSigning",
       "sessionSync:_resolveSession",
+      "sessionSync:_resolveWorkerSession",
+      "teams:_accountTeams",
     ]) {
       await expect(newClient().query(makeFunctionReference<"query">(path), {})).rejects.toThrow("Could not find public function");
     }
@@ -170,39 +184,58 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     ]) {
       await expect(newClient().action(makeFunctionReference<"action">(path), {})).rejects.toThrow("Could not find public function");
     }
-    // Compute answers a caller with no token only that it may not.
-    expect(await newClient().action(makeFunctionReference<"action">("compute:get"), { id: "decomp/build" })).toMatchObject({ status: "refused" });
+    // Compute answers a caller with an unknown session only that it may not.
+    expect(
+      await newClient().action(makeFunctionReference<"action">("compute:get"), {
+        sessionToken,
+        id: "decomp/build",
+      }),
+    ).toMatchObject({ status: "refused" });
     for (const method of ["createFilesystem", "removeFilesystem", "createVolume", "removeVolume"]) {
       const args = method.startsWith("create") ? { spec: {} } : { id: "jive-compute-test/fixture" };
-      expect(await newClient().action(makeFunctionReference<"action">("compute:" + method), args)).toMatchObject({ status: "refused" });
+      expect(await newClient().action(makeFunctionReference<"action">("compute:" + method), { ...args, sessionToken })).toMatchObject({ status: "refused" });
     }
-    // The CI gate's functions are public, and answer a caller with no token only that it may not.
-    expect(await newClient().query(makeFunctionReference<"query">("connectors:caller"), {})).toMatchObject({ status: "refused" });
-    expect(await newClient().query(makeFunctionReference<"query">("connectors:discover"), {})).toMatchObject({ status: "refused" });
+    // The CI gate's functions are public, and answer a caller with an unknown session only that it may not.
+    expect(await newClient().query(makeFunctionReference<"query">("connectors:caller"), { sessionToken })).toMatchObject({ status: "refused" });
+    expect(await newClient().query(makeFunctionReference<"query">("connectors:discover"), { sessionToken })).toMatchObject({ status: "refused" });
     expect(
-      await newClient().action(makeFunctionReference<"action">("connectors:call"), { connection: "x:1", module: "repositories", function: "get" }),
+      await newClient().action(makeFunctionReference<"action">("connectors:call"), {
+        sessionToken,
+        connection: "x:1",
+        module: "repositories",
+        function: "get",
+      }),
     ).toMatchObject({ status: "refused" });
-    expect(await newClient().action(makeFunctionReference<"action">("connectors:connect"), { connector: "github" })).toMatchObject({ status: "refused" });
-    expect(await newClient().action(makeFunctionReference<"action">("connectors:pollConnect"), { connector: "github", requestId: "req-1" })).toMatchObject({
-      status: "refused",
-    });
-    expect(await newClient().action(makeFunctionReference<"action">("connectors:disconnect"), { connection: "github.default" })).toMatchObject({
+    expect(await newClient().action(makeFunctionReference<"action">("connectors:connect"), { sessionToken, connector: "github" })).toMatchObject({
       status: "refused",
     });
     expect(
-      await newClient().action(makeFunctionReference<"action">("connectors:on"), { provider: "observability", resource: "metric", action: "list" }),
+      await newClient().action(makeFunctionReference<"action">("connectors:pollConnect"), { sessionToken, connector: "github", requestId: "req-1" }),
+    ).toMatchObject({ status: "refused" });
+    expect(await newClient().action(makeFunctionReference<"action">("connectors:disconnect"), { sessionToken, connection: "github.default" })).toMatchObject({
+      status: "refused",
+    });
+    expect(
+      await newClient().action(makeFunctionReference<"action">("connectors:on"), {
+        sessionToken,
+        provider: "observability",
+        resource: "metric",
+        action: "list",
+      }),
     ).toMatchObject({ status: "refused" });
     expect(
       await newClient().mutation(makeFunctionReference<"mutation">("connectors:setProviderDefault"), {
+        sessionToken,
         provider: "observability",
         connection: "maple.default",
       }),
     ).toMatchObject({ status: "refused" });
-    expect(await newClient().mutation(makeFunctionReference<"mutation">("connectors:clearProviderDefault"), { provider: "observability" })).toMatchObject({
-      status: "refused",
-    });
+    expect(
+      await newClient().mutation(makeFunctionReference<"mutation">("connectors:clearProviderDefault"), { sessionToken, provider: "observability" }),
+    ).toMatchObject({ status: "refused" });
     expect(
       await newClient().mutation(makeFunctionReference<"mutation">("connectors:setBinding"), {
+        sessionToken,
         scopeKind: "repository",
         scopeId: "42",
         provider: "observability",
@@ -211,16 +244,21 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     ).toMatchObject({ status: "refused" });
     expect(
       await newClient().mutation(makeFunctionReference<"mutation">("connectors:removeBinding"), {
+        sessionToken,
         scopeKind: "repository",
         scopeId: "42",
         provider: "observability",
       }),
     ).toMatchObject({ status: "refused" });
     expect(
-      await newClient().action(makeFunctionReference<"action">("connectors:completeSetupStep"), { connectionId: "packageRegistryNpm:1", step: "passkey" }),
+      await newClient().action(makeFunctionReference<"action">("connectors:completeSetupStep"), {
+        sessionToken,
+        connectionId: "packageRegistryNpm:1",
+        step: "passkey",
+      }),
     ).toMatchObject({ status: "refused" });
     expect(
-      await newClient().mutation(makeFunctionReference<"mutation">("connectors:markPasskeyVerified"), { connectionId: "packageRegistryNpm:1" }),
+      await newClient().mutation(makeFunctionReference<"mutation">("connectors:markPasskeyVerified"), { sessionToken, connectionId: "packageRegistryNpm:1" }),
     ).toMatchObject({ status: "refused" });
     expect(await Bun.file(new URL("../.env.local", import.meta.url)).text()).toBe(envBefore);
   });

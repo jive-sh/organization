@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import * as sessionSync from "../src/convex/sessionSync";
+import * as teams from "../src/convex/teams";
+import { adminSession, session, syncEvent } from "./sessions";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { componentsGeneric, type ApiFromModules, type PaginationOptions } from "convex/server";
 import { v } from "convex/values";
 import { defineTestApp, type ComponentRegistration } from "convex-test";
@@ -24,14 +27,7 @@ import { modelGroups, offers, platformModules } from "./refinement-platform";
 
 const workflow = skillRefinement.name;
 const version = manifest.dependencies["jive-agentic-workflow-skill-refinement"];
-const issuer = "https://fixture.convex.site";
-const maybeOriginalIssuer = Option.fromUndefinedOr(process.env["CONVEX_SITE_URL"]);
-beforeEach(() => {
-  process.env["CONVEX_SITE_URL"] = issuer;
-});
 afterEach(() => {
-  if (Option.isSome(maybeOriginalIssuer)) process.env["CONVEX_SITE_URL"] = maybeOriginalIssuer.value;
-  else delete process.env["CONVEX_SITE_URL"];
   setSystemTime();
 });
 
@@ -80,6 +76,8 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
   const { api, internal, createTest } = app.defineModules({
     workflows: direction === "upgrade" ? installation : rollback(legacy),
     workers,
+    sessionSync,
+    teams,
     workflowView,
   });
   const t = createTest({ transactionLimits: true });
@@ -97,19 +95,17 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
       });
     }
   });
-  const identity = {
-    issuer,
-    subject: "member",
-    organization,
-    purpose: "work",
-    workerKind: "managed",
-    device: "machine",
-    deviceName: "machine",
-    workflows: [workflow],
-  };
-  const device = t.withIdentity(identity);
-  const member = (subject = "member") => t.withIdentity({ issuer: "https://api.jive.sh", subject, organization, role: "member" });
-  const claim = (step: string) => ({ steps: [{ workflow, step }], leaseMs: 60_000 });
+  const device = await adminSession(t, {
+    account: "member",
+    deviceId: "machine",
+  });
+  const second = await session(t, { account: "member", deviceId: "second" });
+  const other = await session(t, { account: "other" });
+  const claim = (step: string) => ({
+    ...device,
+    steps: [{ workflow, step }],
+    leaseMs: 60_000,
+  });
   const create = (event: string) =>
     t.mutation(internal.workflows.createTask, {
       workflow,
@@ -139,13 +135,22 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
     queued,
     tick,
     /** Takes work as a worker that doesn't say its package's version, one that does, and one that offers its models too. */
-    take: (step: string): Promise<unknown> => device.mutation(api.workers.take, claim(step)),
+    take: (step: string): Promise<unknown> => t.mutation(api.workers.take, claim(step)),
     takeAs: (step: string, reported: string): Promise<unknown> =>
-      device.mutation(api.workers.take, { ...claim(step), packageVersions: { [workflow]: reported } }),
+      t.mutation(api.workers.take, {
+        ...claim(step),
+        packageVersions: { [workflow]: reported },
+      }),
     takeOffering: (step: string, reported: string, modelOffers: typeof offers): Promise<unknown> =>
-      device.mutation(api.workers.take, { ...claim(step), packageVersions: { [workflow]: reported }, modelGroups: true, modelOffers }),
+      t.mutation(api.workers.take, {
+        ...claim(step),
+        packageVersions: { [workflow]: reported },
+        modelGroups: true,
+        modelOffers,
+      }),
     takeOnOtherDevice: (modelOffers: typeof offers): Promise<unknown> =>
-      t.withIdentity({ ...identity, device: "second", deviceName: "second" }).mutation(api.workers.take, {
+      t.mutation(api.workers.take, {
+        ...second,
         worker: "machine",
         steps: [{ workflow, step: "calibrate" }],
         leaseMs: 60_000,
@@ -153,7 +158,13 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
         modelGroups: true,
         modelOffers,
       }),
-    heartbeat: (run: string) => device.mutation(api.workers.heartbeat, { workflow, run, leaseMs: 60_000 }),
+    heartbeat: (run: string) =>
+      t.mutation(api.workers.heartbeat, {
+        ...device,
+        workflow,
+        run,
+        leaseMs: 60_000,
+      }),
     workerState: () =>
       t.run(async (ctx) => ({
         bindings: await ctx.db.query("resourceBindings").withIndex("by_creation_time").take(256),
@@ -161,35 +172,23 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
         runs: await ctx.db.query("workerRuns").withIndex("by_creation_time").take(256),
         claims: await ctx.db.query("modelRunClaims").withIndex("by_creation_time").take(256),
       })),
-    activity: (subject = "member"): Promise<unknown> => member(subject).query(api.workflowView.activityRuntime, { workflow, asOf: Date.now() }),
+    activity: (subject = "member"): Promise<unknown> =>
+      t.query(api.workflowView.activityRuntime, {
+        ...(subject === "member" ? device : other),
+        workflow,
+        asOf: Date.now(),
+      }),
     steps: (step: string): Promise<unknown> =>
-      member().query(api.workflowView.stepRuns, {
+      t.query(api.workflowView.stepRuns, {
+        ...device,
         workflow,
         step,
         paginationOpts: firstPage(20),
       }),
     resource: (run: string, step: string, resource: string) => t.query(internal.workflows.resourceOfRun, { workflow, run, step, resource }),
-    workerActivity: () => device.query(api.workflowView.activityRuntime, { workflow, asOf: Date.now() }),
-    unmanaged: (): Promise<unknown> =>
-      t
-        .withIdentity({
-          issuer: "https://api.jive.sh",
-          subject: "member",
-          organization,
-          purpose: "work",
-          device: "machine",
-          deviceName: "machine",
-          workflows: [workflow],
-        })
-        .mutation(api.workers.take, {
-          steps: [{ workflow, step: "calibrate" }],
-          leaseMs: 60_000,
-          packageVersions: { [workflow]: version },
-          modelGroups: true,
-          modelOffers: offers,
-        }),
     unauthorized: () =>
-      t.withIdentity({ ...identity, workflows: ["computeCheck"] }).mutation(api.workers.take, {
+      t.mutation(api.workers.take, {
+        ...other,
         steps: [{ workflow, step: "calibrate" }],
         leaseMs: 60_000,
         packageVersions: { [workflow]: version },
@@ -401,8 +400,6 @@ test("only an authorized, version-matched worker can offer local models and none
   const id = await f.create("task");
   const before = await f.read(id);
   await expect(f.unauthorized()).rejects.toThrow();
-  await expect(f.workerActivity()).rejects.toThrow("WorkflowAccessRefused");
-  expect(await f.unmanaged()).toBeNull();
   expect(at(await f.activity(), "modelGroups", "drafting", "active")).toBeNull();
   expect(await f.takeOffering("calibrate", "0.8.0", offers)).toBeNull();
   expect(await f.takeAs("calibrate", version)).toBeNull();
@@ -496,6 +493,8 @@ test("a member sees the latest reading only for their account, and a saved readi
   const id = await f.create("task");
   expect(await f.takeAs("calibrate", version)).toBeNull();
   setSystemTime(now + 600_000);
+  await expect(f.activity()).rejects.toThrow("WorkflowAccessRefused");
+  await syncEvent(f.t, { kind: "heartbeat" });
   const expired = await f.activity();
   expect(at(expired, "modelGroups", "drafting", "active")).toBeNull();
   expect(at(expired, "modelGroups", "drafting", "choices", 0)).not.toHaveProperty("connector");
@@ -621,6 +620,7 @@ test("registering 0.11.0 leaves all 87 compatible 0.8 queue entries in place, in
   expect(await f.queued("requeueDue")).toEqual(timer);
   expect(await f.takeOffering("draft", version, offers)).toBeNull();
   setSystemTime(now + 3_600_001);
+  await syncEvent(f.t, { kind: "heartbeat" });
   expect(at(await f.takeOffering("draft", version, offers), "task", "id")).toBe(at(before, 0, "task"));
 }, 30_000);
 

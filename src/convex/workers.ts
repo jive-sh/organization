@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { computeScope } from "./computeScope";
 import { Option } from "effect";
 import { WORKER_ACCESS_DEFAULTS, authorizeWorkerSession, teamAuth, workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js";
+import { workflowNames as computeWorkflows } from "jive-agentic-workflow-compute-check/workflow-names";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
 import { comments } from "./comments";
 import { organization, workerModelResources } from "./installed";
@@ -15,13 +16,14 @@ const refinement = platformOf("skillRefinement");
 
 /**
  * What the organization's workers may call: today the compute workers the platform starts (`computeLauncher.ts`), each
- * with a token this server signed for that machine and its one workflow. Managed skill-sync intake adds feedback to skillRefinement,
+ * with a session bound to its live launch and workflow. Managed skill-sync intake adds feedback to skillRefinement,
  * and the machine that added an item may retract it (`skill-sync retract`).
  * `resourceCall` reaches the connector a run's declared resource is bound to, through `workflows:callResource`.
  */
 export const access: WorkerAccessInput = {
   ...WORKER_ACCESS_DEFAULTS,
   maybeAuthorizeSession: Option.some(authorizeWorkerSession(teamAuth(organizationDefinition.policy))),
+  maybeWorkerWorkflows: Option.some({ work: ["skillRefinement", ...computeWorkflows], intake: ["skillRefinement"] }),
   maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
   organization,
   module: "workers",
