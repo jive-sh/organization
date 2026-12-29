@@ -15,14 +15,16 @@ export const sessionModules = {
 const applyEvent = makeFunctionReference<"mutation", { seq: number; sentAt: number; event: SessionSyncEvent }>("sessionSync:_applyEvent");
 
 export async function syncEvent(t: App, event: SessionSyncEvent) {
-  const state = await t.run((ctx) =>
-    ctx.db
-      .query("sessionSyncState")
-      .withIndex("by_organization", (q) => q.eq("organization", organization))
-      .unique(),
+  const maybeState = Option.fromNullOr(
+    await t.run((ctx) =>
+      ctx.db
+        .query("sessionSyncState")
+        .withIndex("by_organization", (q) => q.eq("organization", organization))
+        .unique(),
+    ),
   );
-  const previous = Option.flatMap(Option.fromNullOr(state), (row) => Option.fromUndefinedOr(row.lastAppliedSeq));
-  const seq = Option.getOrElse(previous, () => 0) + 1;
+  const maybePrevious = Option.flatMap(maybeState, (row) => Option.fromUndefinedOr(row.lastAppliedSeq));
+  const seq = Option.getOrElse(maybePrevious, () => 0) + 1;
   await t.mutation(applyEvent, { seq, sentAt: Date.now(), event });
 }
 
@@ -56,7 +58,7 @@ export function workerClient(t: App, { sessionToken }: { sessionToken: string })
     mutation: (ref: FunctionReference<"mutation">, args: Record<string, unknown>): Promise<unknown> => t.mutation(ref, { ...args, sessionToken }),
     action: (ref: FunctionReference<"action">, args: Record<string, unknown>): Promise<unknown> => t.action(ref, { ...args, sessionToken }),
     fetch: (path: string, init: RequestInit = {}) => {
-      const headers = new Headers(init.headers);
+      const headers = new Headers(Option.getOrElse(Option.fromUndefinedOr(init.headers), () => ({})));
       headers.set("x-jive-session-token", sessionToken);
       return t.fetch(path, { ...init, headers });
     },

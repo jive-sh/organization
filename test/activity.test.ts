@@ -114,7 +114,6 @@ test("members see numeric Skill refinement activity with 3,162 legacy step runs 
   });
 
   const t = createTest({ transactionLimits: true });
-  const member = await session(t, { account: "member" });
   const asOf = Date.now();
   try {
     setSystemTime(asOf - 48 * hour);
@@ -139,6 +138,7 @@ test("members see numeric Skill refinement activity with 3,162 legacy step runs 
         addedAt: Date.now(),
       });
     });
+    const member = await session(t, { account: "member" });
     const pending: string[] = [];
     for (let i = 0; i < 4; i++) {
       pending.push(await t.mutation(component.tasks.create, { workflow, fields: { item: String(i) } }));

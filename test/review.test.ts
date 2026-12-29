@@ -269,6 +269,7 @@ test("all seven installed definitions retain their identities, labeled queues an
     });
   });
   const member = await session(t, { account: "member" });
+  const outsider = await session(t, { account: "outsider" });
   const graph = makeFunctionReference<"query">("workflowView:workflow");
   const activity = makeFunctionReference<"query">("workflowView:activityRuntime");
   const asOf = Date.now();
@@ -280,8 +281,8 @@ test("all seven installed definitions retain their identities, labeled queues an
       workflow,
       hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
     });
-    await expect(t.query(graph, { workflow })).rejects.toThrow("WorkflowAccessRefused");
-    await expect(t.query(activity, { workflow, asOf })).rejects.toThrow("WorkflowAccessRefused");
+    await expect(t.query(graph, { ...outsider, workflow })).rejects.toThrow("WorkflowAccessRefused");
+    await expect(t.query(activity, { ...outsider, workflow, asOf })).rejects.toThrow("WorkflowAccessRefused");
     const registered: unknown = await t.query(graph, { ...member, workflow });
     expect(at(registered, "graph")).toEqual(definition.graph);
     expect(at(registered, "package")).toMatchObject({ name, version });

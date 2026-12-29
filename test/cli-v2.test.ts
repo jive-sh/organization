@@ -279,11 +279,11 @@ function makeFixture({ pendingAdditions }: { readonly pendingAdditions: Readonly
     "./app/http.ts": async () => ({ default: http }),
     "./app/dependencies.ts": async () => ({
       additions: queryGeneric({
-        args: {},
+        args: { sessionToken: v.string() },
         handler: async () => ({ status: "read" as const, additions: pendingAdditions }),
       }),
       add: actionGeneric({
-        args: { package: v.string() },
+        args: { package: v.string(), sessionToken: v.string() },
         handler: async (_ctx, { package: pkg }) => {
           dependencyAddCalls.push(pkg);
           return {
