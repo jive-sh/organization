@@ -49,7 +49,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
     registration and claim checks. The old package requires its own compatible workflow platform.
     `bun run prepare:legacy` stages unchanged Skill refinement 0.7.0 and 0.8.0 and Contents 0.3.0 sources
     on platform 2.7.1 for CI and recovery. They are the dependencies of `ci/legacy`, a package with a lock of its own,
-    because Add connector and Add workflow need plain versions in `package.json`. Installed workflows and Convex components use platform 5.6.2.
+    because Add connector and Add workflow need plain versions in `package.json`. Installed workflows and Convex components use platform 5.8.0.
     Only Judge uses Convex State Machines. The diagram routes `draftAgain` to Draft, `winner` to Install and
     `noWinner` and `failed` to their respective end states. To disable review only, set `maybeReview: Option.none()` on this definition in
     `src/convex/installedWorkflows.ts` and redeploy with the same platform version. Existing runs can finish and
@@ -61,7 +61,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
     definitions, which only the modules that run workflows import (`workflows.ts`, `workflowView.ts` and
     `computeLauncher.ts`). `workflows.ts` makes the internal functions over them, refusing definitions that name other
     workflows than `installed.ts` does, with the hooks that hand a task to a sub-workflow (`startSubWorkflowTasks`,
-    `subWorkflowTaskEnded`, `sweepSubWorkflowTasks`);
+    `subWorkflowTaskEnded`, `sweepSubWorkflowTasks`) and `emitStepTelemetry`, which emits workflow step wait and
+    execution timing metrics fail-open to the organization's connected observability connector (`maple`) under the
+    `workflows` namespace (`jive-abstract-organization` 0.76.0);
   - its seven connectors, each a dependency in `package.json`, mounted in `convex.config.ts`: `jive-connector-github` as
     `github`, `jive-connector-cloudflare` as `cloudflare`, `jive-connector-maple` as `maple`, and, under the names Jive's
     server used, `packageRegistryNpm`,
@@ -70,7 +72,11 @@ or the organization runs it (self-hosted), as the organization chose when it was
     sign in yet. Convex's signs in by the Convex CLI's device grant on this server since `jive-connector-convex`
     0.2.0. `github` holds the GitHub connection earlier deploys moved, sealed, from the legacy
     `gitHostGithub` mount, with its grants, repository choices and workflow bindings. Its sign-in has exactly the `repo`
-    and `read:org` scopes, so it covers organizations, repositories and Pages sites. The legacy mounts `gitHostGithub`
+    and `read:org` scopes, so it covers organizations, repositories and Pages sites. Since `jive-connector-github`
+    0.10.0/0.11.0, it also exposes the `OrganizationSshKey` setup step (verified via `connectors:completeSetupStep`
+    against the organization's SSH public key) and publishes GitHub Pages sites directly to `gh-pages` through
+    GitHub's Git Data API (`sites.publishedFiles`, `sites.stageFiles`, `sites.publish`, `sites.publication`,
+    `sites.setup`, retiring deploy keys). The legacy mounts `gitHostGithub`
     and `staticSiteHostGithubPages` are no longer installed: Convex keeps an unmounted component's data, so their tables
     stay, and nothing moves on a deploy any more. `packageRegistryNpm` now runs `jive-connector-npm`,
     swapped in place under the same mount, so its existing connection, grants and repository choices stay as they are
@@ -85,8 +91,24 @@ or the organization runs it (self-hosted), as the organization chose when it was
     it is mounted as `cloudflare`, the name its component declares and the one Add connector writes. The legacy mount
     held no connection, and Convex keeps its unmounted tables. A Cloudflare sign-in also offers Workers and R2 buckets.
     `maple` runs `jive-connector-maple`, signing in by Maple's CLI device grant on this server and exposing the
-    `observability` provider (`metric`, `monitor`, and `log` resource types) with sealed CLI API key and managed OTLP
-    source credentials.
+    `observability` provider (`metric`, `monitor`, `log`, and `dashboard` resource types) with sealed CLI API key and
+    managed OTLP source credentials.
+- `convexTelemetry.ts`, `convexTelemetryModel.ts`, `observabilityDashboardSpec.ts`, and `crons.ts` emit per-deployment
+  Convex usage metrics to Maple every 5 minutes and reconcile the canonical **Jive Observability** Maple dashboard:
+  - `convexTelemetry:collectAndEmit` reads current-month Convex usage across every cloud deployment in the connected
+    Convex team through `backendHostConvex`'s `usage:teamUsage` (keeping the Convex team access token sealed inside the
+    connector component), looks up the prior snapshot per deployment via the O(1) indexed `convexUsageSnapshots` table
+    (`by_deployment`), and emits `monthly_total`, `interval_delta`, and `rate_per_hour` metrics for all Convex usage
+    counters (`databaseIoGb`, `functionCalls`, `dataEgressGb`, `queryMutationComputeGbHours`,
+    `actionComputeConvexGbHours`, `actionComputeCpuGbHours`, `actionComputeNodeJsGbHours`, `searchQueryGb`, and
+    `aiGatewayCostDollars`) plus `jive.convex.scrape.deployments_total` to Maple via `maple`'s `metrics:ingestBatch`.
+    Every data point carries `deployment`, `project`, `organization`, `environment`, and `seed_status` attributes.
+    Export is strictly fail-open and advances stored snapshots only after Maple accepts the batch so transient outages
+    never lose deltas.
+  - `convexTelemetry:syncDashboard` idempotently creates or updates the canonical **Jive Observability** Maple dashboard
+    via `maple`'s `dashboards` resource (tracking its ID and version in `observabilityDashboards` via `by_key`),
+    organizing panels into three sections: Convex Deployments (Stream 1), CI Pipeline Timings (Stream 2), and Workflow
+    Step Timings (Stream 3).
 - `workflowView.ts` is what a member sees of the workflows, with the token Jive's server signs for them: `list`, every
   installed workflow with its counts and registered package, and the reads the Jive app's diagram makes (`workflow`, `activityRuntime`, `counts`, `tasksAt`,
   `stepStats`, `stepRuns`, `task`), an owner's `setBudgets`, and the organization's spending limit: a member reads it

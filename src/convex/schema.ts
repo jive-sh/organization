@@ -19,6 +19,29 @@ import { npmTrustPrivateTargets } from "./npmTrustSchema";
 // A zero-count replay must not erase how much changed in the original transaction.
 const computeMigrations = defineTable({ grants: v.number(), resources: v.number() });
 
+/** Latest emitted Convex deployment usage snapshot per deployment, for O(1) per-interval delta calculation. */
+const convexUsageSnapshots = defineTable({
+  deployment: v.string(),
+  project: v.string(),
+  organization: v.string(),
+  environment: v.string(),
+  month: v.number(),
+  sampledAt: v.number(),
+  seedStatus: v.string(),
+  metrics: v.record(v.string(), v.number()),
+}).index("by_deployment", ["deployment"]);
+
+/** Synced Maple observability dashboard records keyed by logical dashboard key. */
+const observabilityDashboards = defineTable({
+  key: v.string(),
+  namespace: v.string(),
+  dashboardId: v.string(),
+  immutableId: v.string(),
+  version: v.number(),
+  url: v.union(v.string(), v.null()),
+  syncedAt: v.number(),
+}).index("by_key", ["key"]);
+
 export const filesystemCreation = v.object({
   status: v.literal("created"),
   shareId: v.string(),
@@ -98,6 +121,8 @@ export default defineSchema({
   ...computeLauncherTables,
   computeMigrations,
   computeProofs,
+  convexUsageSnapshots,
+  observabilityDashboards,
   ...proposalTables,
   ...commentTables,
   ...spendingLimitTables,
