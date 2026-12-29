@@ -9,6 +9,7 @@ import {
   proposalTables,
   repositoryAccountTables,
   resourceTables,
+  sessionSyncTables,
   spendingLimitTables,
   teamTables,
   workerTables,
@@ -129,4 +130,5 @@ export default defineSchema({
   ...workflowAdmissionTables,
   ...keyTables,
   ...teamTables,
+  ...sessionSyncTables,
 });

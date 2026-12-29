@@ -2,10 +2,11 @@ import { internalMutationGeneric, type GenericDataModel, type MutationBuilder } 
 import { v } from "convex/values";
 import { computeScope } from "./computeScope";
 import { Option } from "effect";
-import { WORKER_ACCESS_DEFAULTS, workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js";
+import { WORKER_ACCESS_DEFAULTS, authorizeWorkerSession, teamAuth, workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
 import { comments } from "./comments";
 import { organization, workerModelResources } from "./installed";
+import { organizationDefinition } from "./organizationDefinition";
 import { platformOf } from "./platform";
 import { internalReference } from "./references";
 
@@ -20,6 +21,7 @@ const refinement = platformOf("skillRefinement");
  */
 export const access: WorkerAccessInput = {
   ...WORKER_ACCESS_DEFAULTS,
+  maybeAuthorizeSession: Option.some(authorizeWorkerSession(teamAuth(organizationDefinition.policy))),
   maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
   organization,
   module: "workers",

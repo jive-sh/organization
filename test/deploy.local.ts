@@ -142,6 +142,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "keys:_passkeyForSigning",
       "keys:_storeSshKey",
       "keys:_sshForSigning",
+      "sessionSync:_resolveSession",
     ]) {
       await expect(newClient().query(makeFunctionReference<"query">(path), {})).rejects.toThrow("Could not find public function");
     }
@@ -150,6 +151,10 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "connectors:_deleteConnectionAlias",
       "connectors:_recordPendingConnect",
       "connectors:_clearPendingConnect",
+      "sessionSync:_applyEvent",
+      "sessionSync:_pruneStaleSnapshotSessions",
+      "sessionSync:pruneExpired",
+      "teams:bootstrapAdmin",
     ]) {
       await expect(newClient().mutation(makeFunctionReference<"mutation">(path), {})).rejects.toThrow("Could not find public function");
     }

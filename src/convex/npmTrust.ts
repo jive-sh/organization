@@ -3,23 +3,26 @@ import {
   internalMutationGeneric,
   internalQueryGeneric,
   queryGeneric,
+  type DataModelFromSchemaDefinition,
   type FunctionReference,
-  type GenericDataModel,
   type GenericQueryCtx,
   type MutationBuilder,
   type QueryBuilder,
 } from "convex/server";
 import { v } from "convex/values";
 import { Array, Option, Predicate, Schema } from "effect";
-import { callerOf, GITHUB_OWNER_ID_VARIABLE, pipelineIdentitiesOf } from "jive-abstract-organization/app/index.js";
-import { connectors, organization } from "./installed";
+import { authorizePersonCapability, resolvePersonCaller, teamAuth } from "jive-abstract-organization/app/index.js";
+import { organization } from "./installed";
+import { organizationDefinition } from "./organizationDefinition";
 import { repositoryAccounts } from "./repositoryAccounts";
 import audited from "./npmTrustTargets.json";
 import { npmTrustTarget as target } from "./npmTrustSchema";
+import type schema from "./schema";
 
-const query: QueryBuilder<GenericDataModel, "public"> = queryGeneric;
-const internalQuery: QueryBuilder<GenericDataModel, "internal"> = internalQueryGeneric;
-const internalMutation: MutationBuilder<GenericDataModel, "internal"> = internalMutationGeneric;
+type DataModel = DataModelFromSchemaDefinition<typeof schema>;
+const query: QueryBuilder<DataModel, "public"> = queryGeneric;
+const internalQuery: QueryBuilder<DataModel, "internal"> = internalQueryGeneric;
+const internalMutation: MutationBuilder<DataModel, "internal"> = internalMutationGeneric;
 
 const mount = "packageRegistryNpm";
 const publicPrefix = mount + ":";
@@ -48,23 +51,23 @@ interface NpmComponent {
 const isNpmComponent = (component: unknown): component is NpmComponent => Predicate.isNotNullish(component);
 const npm = Option.getOrThrow(Option.filter(Option.fromNullishOr<unknown>(componentsGeneric()[mount]), isNpmComponent));
 
-const pipelineIdentities = pipelineIdentitiesOf(connectors);
-
 const fullNameOf = ({ repository }: Pick<Target, "repository">) => `${repository.owner}/${repository.name}`;
 const isRenamed = (live: { readonly name: string }, target: Target) => live.name.toLowerCase() !== fullNameOf(target).toLowerCase();
 
-/** Whether an owner of the organization asks. */
-async function isOwner(ctx: Pick<GenericQueryCtx<GenericDataModel>, "auth">) {
-  const answer = callerOf(Option.fromNullOr(await ctx.auth.getUserIdentity()), {
+/** Whether an organization admin (or legacy owner during Phase 1 bootstrap) asks. */
+async function isOwner(ctx: Pick<GenericQueryCtx<DataModel>, "auth" | "db">, maybeSessionToken: Option.Option<string>) {
+  const answer = await resolvePersonCaller(ctx, { organization, maybeSessionToken });
+  if (answer.status !== "allowed") return false;
+  return authorizePersonCapability(ctx, {
     organization,
-    maybeGithubOwnerId: Option.fromUndefinedOr(process.env[GITHUB_OWNER_ID_VARIABLE]),
-    now: Date.now(),
-    pipelineIdentities,
+    person: answer.caller,
+    teams: teamAuth(organizationDefinition.policy),
+    capability: "connectors:manage",
+    ownerOnlyFallback: true,
   });
-  return answer.status === "allowed" && answer.caller.kind === "person" && answer.caller.role === "owner";
 }
 
-async function candidates(ctx: GenericQueryCtx<GenericDataModel>, connection: string): Promise<Row[]> {
+async function candidates(ctx: GenericQueryCtx<DataModel>, connection: string): Promise<Row[]> {
   const accounts = await ctx.runQuery(npm.connection.forOrganization, { organization });
   if (!accounts.some((account) => account.connection === connection)) return [];
   const observed = await repositoryAccounts.list(ctx, mount);
@@ -93,9 +96,9 @@ export const eligible = internalQuery({
 });
 
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
-    if (!(await isOwner(ctx))) return {};
+  args: { sessionToken: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    if (!(await isOwner(ctx, Option.fromUndefinedOr(args.sessionToken)))) return {};
     const accounts = await ctx.runQuery(npm.connection.forOrganization, { organization });
     const lists = await Promise.all(
       accounts.map(

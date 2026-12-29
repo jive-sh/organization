@@ -6,6 +6,7 @@ import {
   CONNECTOR_DEFAULTS,
   connectorFunctions,
   installCiHttp,
+  installSessionSyncHttp,
   lockCallback,
   managedWorkerTokenHttp,
   ORGANIZATION_WORKER_JWKS_PATH,
@@ -43,6 +44,7 @@ installCiHttp(http, {
   operations: { ...api.ci, ...compute.ci },
   maybeLockPreparation: Option.some(lockCallback("dependencies")),
 });
+installSessionSyncHttp(http, { organization });
 // The compute workers: the key their tokens are checked with, and their runs' files.
 http.route({ path: ORGANIZATION_WORKER_JWKS_PATH, method: "GET", handler: organizationWorkerJwks });
 http.route({
