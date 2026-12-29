@@ -229,7 +229,7 @@ test("only skill refinement uses review and a same-version registration preserve
   });
 });
 
-test("all six installed definitions retain their identities, labeled queues and member-only measurements", async () => {
+test("all seven installed definitions retain their identities, labeled queues and member-only measurements", async () => {
   const t = convexTest(schema, {
     "./app/_generated/api.ts": async () => ({}),
     "./app/workflows.ts": async () => installation,
@@ -242,6 +242,7 @@ test("all six installed definitions retain their identities, labeled queues and 
     skillRefinement: "jive-agentic-workflow-skill-refinement",
     commandDocMaintenance: "jive-agentic-workflow-command-doc-maintenance",
     commandDocMaintenanceHourly: "jive-agentic-workflow-command-doc-maintenance",
+    dependencyUpdates: "jive-agentic-workflow-dependency-updates",
   } as const;
   expect([...workflowNames].sort()).toEqual(Object.keys(packages).sort());
   expect(installed.map((one) => one.name).sort()).toEqual(Object.keys(packages).sort());

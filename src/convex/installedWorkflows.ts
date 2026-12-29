@@ -4,6 +4,7 @@ import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-c
 import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
 import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
 import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
+import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import manifest from "../../package.json";
 
@@ -49,4 +50,5 @@ export const workflows = [
     "jive-agentic-workflow-command-doc-maintenance",
     "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance",
   ),
+  fromInstalledPackage(dependencyUpdates, "jive-agentic-workflow-dependency-updates", "https://github.com/jive-sh/jive-agentic-workflow-dependency-updates"),
 ];

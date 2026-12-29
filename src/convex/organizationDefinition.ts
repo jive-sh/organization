@@ -1,5 +1,6 @@
 import { Option } from "effect";
 import {
+  ADMIN_TEAM,
   ORGANIZATION_DEFAULTS,
   RESOURCE_METADATA_DEFAULTS,
   TEAM_DEFAULTS,
@@ -19,6 +20,7 @@ import { mapleIdentity } from "jive-connector-maple";
 import { npmIdentity } from "jive-connector-npm";
 import { compute } from "jive-resource-provider-compute";
 import { gitHost } from "jive-resource-provider-git-host";
+import { observability } from "jive-resource-provider-observability";
 import { organization, workflowNames } from "./installed";
 import { workflows } from "./installedWorkflows";
 
@@ -80,6 +82,7 @@ export const maple = connector({
 
 export const gitHostProvider = resourceProvider(gitHost);
 export const computeProvider = resourceProvider(compute);
+export const observabilityProvider = resourceProvider(observability);
 
 export const organizationRepo = gitHostProvider.resource(
   "repository",
@@ -101,6 +104,29 @@ export const computeCheckWorkers = computeProvider.resource(
   { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("computeCheckWorkers") },
 );
 
+export const renovateWorkers = computeProvider.resource(
+  "worker",
+  { connector: computeDigitalOcean, id: "renovate" },
+  { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("renovateWorkers") },
+);
+
+export const observabilityMetrics = observabilityProvider.resource(
+  "metric",
+  { connector: maple, id: "*" },
+  { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("observabilityMetrics") },
+);
+
+export const adminTeam = defineTeam({
+  ...TEAM_DEFAULTS,
+  name: ADMIN_TEAM,
+  maybeDescription: Option.some("Full administrative access to the organization, Renovate compute workers, and Maple observability metrics."),
+  permissions: [
+    orgPermissions.all,
+    computeProvider.grant(renovateWorkers, ["run", "administer"]),
+    observabilityProvider.permissions.metric.read(observabilityMetrics),
+  ],
+});
+
 export const engineeringTeam = defineTeam({
   ...TEAM_DEFAULTS,
   name: "engineering",
@@ -119,7 +145,7 @@ export const engineeringTeam = defineTeam({
 export const operatorsTeam = defineTeam({
   ...TEAM_DEFAULTS,
   name: "operators",
-  maybeDescription: Option.some("Operate workflows, read organization status, and run compute check workers."),
+  maybeDescription: Option.some("Operate workflows, read organization status and observability metrics, and run compute workers."),
   permissions: [
     orgPermissions.connectors.read,
     orgPermissions.workflows.read,
@@ -130,12 +156,15 @@ export const operatorsTeam = defineTeam({
     orgPermissions.teams.read,
     orgPermissions.compute.grant,
     computeProvider.permissions.worker.run(computeCheckWorkers),
+    computeProvider.grant(renovateWorkers, ["run", "administer"]),
+    observabilityProvider.permissions.metric.read(observabilityMetrics),
   ],
 });
 
 /**
  * Declarative Infrastructure-as-Code definition of the `jive-sh` organization: its installed connectors, workflows,
- * declared resources, and teams. The built-in `admin` team (`orgPermissions.all`) is included automatically.
+ * declared resources, and teams. The built-in `admin` team (`orgPermissions.all`) carries Renovate compute and Maple
+ * observability metric read grants alongside full administrative capabilities.
  */
 export const organizationDefinition = createOrganization({
   ...ORGANIZATION_DEFAULTS,
@@ -143,6 +172,6 @@ export const organizationDefinition = createOrganization({
   connectors: [github, packageRegistryNpm, backendHostConvex, taskBoardJira, cloudflare, computeDigitalOcean, maple],
   workflowNames,
   workflows,
-  resources: [coreRepositories, computeCheckWorkers],
-  teams: [engineeringTeam, operatorsTeam],
+  resources: [coreRepositories, computeCheckWorkers, renovateWorkers, observabilityMetrics],
+  teams: [adminTeam, engineeringTeam, operatorsTeam],
 });

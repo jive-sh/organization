@@ -1,6 +1,7 @@
 import { workflowNames as computeCheckWorkflowNames } from "jive-agentic-workflow-compute-check/workflow-names";
 import { workflowNames as commandDocMaintenanceWorkflowNames } from "jive-agentic-workflow-command-doc-maintenance/workflow-names";
 import { workflowNames as commentAnsweringWorkflowNames } from "jive-agentic-workflow-comment-answering/workflow-names";
+import { workflowNames as dependencyUpdatesWorkflowNames } from "jive-agentic-workflow-dependency-updates/workflow-names";
 import { workflowNames as skillRefinementWorkflowNames } from "jive-agentic-workflow-skill-refinement/workflow-names";
 import type { InstalledConnector } from "jive-abstract-organization/app/index.js";
 import { convexIdentity } from "jive-connector-convex";
@@ -29,6 +30,7 @@ export const workflowNames: ReadonlyArray<string> = [
   ...commentAnsweringWorkflowNames,
   ...skillRefinementWorkflowNames,
   ...commandDocMaintenanceWorkflowNames,
+  ...dependencyUpdatesWorkflowNames,
 ];
 
 /**

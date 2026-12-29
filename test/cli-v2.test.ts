@@ -68,8 +68,8 @@ const mapleProviderSchema = [
         module: "metrics",
         label: "Metrics",
         description: "Observability metrics",
-        permissions: ["read"],
-        requires: { create: "", get: "read", list: "read", update: "", remove: "" },
+        permissions: ["read", "ingest"],
+        requires: { create: "ingest", get: "read", list: "read", update: "ingest", remove: "ingest" },
         spec: NOTHING,
         resource: NOTHING,
         changes: NOTHING,
@@ -80,6 +80,16 @@ const mapleProviderSchema = [
             requires: "read",
             idArguments: [],
             args: { expr: { fieldType: { type: "string" }, optional: false } },
+            returns: { type: "any" },
+          },
+          {
+            name: "ingestBatch",
+            requires: "ingest",
+            idArguments: [],
+            args: {
+              id: { fieldType: { type: "string" }, optional: false },
+              metrics: { fieldType: { type: "array", element: { type: "any" } }, optional: false },
+            },
             returns: { type: "any" },
           },
         ],
@@ -99,7 +109,7 @@ function emptyConnectorModules() {
   };
 }
 
-function mapleComponentModules(calls: Array<MetricCall>) {
+function mapleComponentModules(calls: Array<MetricCall>, allowLog: Array<{ readonly holder: string; readonly grants: ReadonlyArray<unknown> }>) {
   let nextDeviceSeq = 1;
   return {
     "./component/_generated/api.ts": async () => ({}),
@@ -107,7 +117,7 @@ function mapleComponentModules(calls: Array<MetricCall>) {
     "./component/connection.ts": async () => ({
       types: queryGeneric({
         args: {},
-        handler: async () => [{ provider: "observability", type: "metric", permissions: ["read"] }],
+        handler: async () => [{ provider: "observability", type: "metric", permissions: ["read", "ingest"] }],
       }),
       offers: queryGeneric({
         args: {},
@@ -117,13 +127,24 @@ function mapleComponentModules(calls: Array<MetricCall>) {
             resourceType: "metric",
             label: "Metrics",
             description: "Query metrics",
-            permissions: ["read"],
+            permissions: ["read", "ingest"],
           },
         ],
       }),
       schema: queryGeneric({
         args: {},
         handler: async () => mapleProviderSchema,
+      }),
+      allow: mutationGeneric({
+        args: {
+          connection: v.string(),
+          organization: v.string(),
+          holder: v.string(),
+          grants: v.array(v.any()),
+        },
+        handler: async (_ctx, { holder, grants }) => {
+          allowLog.push({ holder, grants });
+        },
       }),
       forOrganization: mapleQuery({
         args: { organization: v.string() },
@@ -227,6 +248,13 @@ function mapleComponentModules(calls: Array<MetricCall>) {
           return { series: [{ connection, expr, caller }] };
         },
       }),
+      ingestBatch: actionGeneric({
+        args: { connection: v.string(), caller: v.any(), id: v.string(), metrics: v.array(v.any()) },
+        handler: async (_ctx, { connection, caller, id, metrics }) => {
+          calls.push({ connection, caller, args: { id, metrics } });
+          return { status: "accepted", count: metrics.length };
+        },
+      }),
     }),
   };
 }
@@ -241,6 +269,7 @@ interface Addition {
 
 function makeFixture({ pendingAdditions }: { readonly pendingAdditions: ReadonlyArray<Addition> } = { pendingAdditions: [] }) {
   const metricCalls = Array.empty<MetricCall>();
+  const allowLog = Array.empty<{ readonly holder: string; readonly grants: ReadonlyArray<unknown> }>();
   const dependencyAddCalls = Array.empty<string>();
 
   const t = convexTest(schema, {
@@ -270,11 +299,11 @@ function makeFixture({ pendingAdditions }: { readonly pendingAdditions: Readonly
     }),
   });
 
-  t.registerComponent("maple", mapleComponentSchema, mapleComponentModules(metricCalls));
+  t.registerComponent("maple", mapleComponentSchema, mapleComponentModules(metricCalls, allowLog));
   for (const mount of ["github", "packageRegistryNpm", "backendHostConvex", "taskBoardJira", "cloudflare", "computeDigitalOcean"]) {
     t.registerComponent(mount, defineSchema({}), emptyConnectorModules());
   }
-  return { t, metricCalls, dependencyAddCalls };
+  return { t, metricCalls, allowLog, dependencyAddCalls };
 }
 
 const toBase64Url = (input: Uint8Array | string): string => {
@@ -574,7 +603,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
 });
 
 test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC audience, narrow pipelineCiJobOf, and deploy-only separation", async () => {
-  const { t, metricCalls } = makeFixture();
+  const { t, metricCalls, allowLog } = makeFixture();
   const owner = t.withIdentity({ issuer: WORKER_ISSUER, subject: "owner-1", organization, role: "owner" });
 
   // Seed a maple connection and two repository bindings (one for repo 1001, one for repo 2002).
@@ -714,4 +743,34 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
   });
   expect(deployCallerResp.status).toBe(200);
   expect(await deployCallerResp.json()).toEqual({ status: "allowed", kind: "job", holder: "repository:1001" });
+
+  // 6. Verified CI job ingesting `cicd` metrics gets a scoped single-call grant that is revoked after the call.
+  allowLog.length = 0;
+  const cicdIngestResp = await t.fetch(CI_ON_PATH, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${narrowToken}` },
+    body: JSON.stringify({
+      provider: "observability",
+      resource: "metric",
+      action: "ingestBatch",
+      args: { id: "cicd", metrics: [{ name: "pipeline_duration_seconds", samples: [] }] },
+    }),
+  });
+  expect(cicdIngestResp.status).toBe(200);
+  expect(await cicdIngestResp.json()).toMatchObject({
+    status: "answered",
+    connection: { ref: "maple.default", source: "binding" },
+    result: { status: "accepted", count: 1 },
+  });
+  expect(allowLog).toEqual([
+    {
+      holder: expect.stringMatching(/^ci-telemetry:/),
+      grants: [{ resourceType: "metric", instance: "cicd", permission: "ingest" }],
+    },
+    {
+      holder: expect.stringMatching(/^ci-telemetry:/),
+      grants: [],
+    },
+  ]);
+  expect(lastCallerOf(metricCalls)).toEqual(Option.some({ holder: expect.stringMatching(/^ci-telemetry:/), organization }));
 });

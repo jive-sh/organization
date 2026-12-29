@@ -30,8 +30,10 @@ import {
   abstractOrganizationRepo,
   computeCheckWorkers,
   coreRepositories,
+  observabilityMetrics,
   organizationDefinition,
   organizationRepo,
+  renovateWorkers,
 } from "../src/convex/organizationDefinition";
 import * as repositoryAccounts from "../src/convex/repositoryAccounts";
 import schema from "../src/convex/schema";
@@ -78,6 +80,7 @@ const fns = {
     groups: queryOf("connectors:groups", connectors.groups),
     discover: queryOf("connectors:discover", connectors.discover),
     call: actionOf("connectors:call", connectors.call),
+    on: actionOf("connectors:on", connectors.on),
   },
 };
 
@@ -299,6 +302,34 @@ describe("jive-sh declarative organizationDefinition", () => {
     expect(abstractOrganizationRepo.id).toBe("jive-sh/jive-abstract-organization");
     expect(coreRepositories.resources.map((resource) => resource.id)).toEqual(["jive-sh/organization", "jive-sh/jive-abstract-organization"]);
     expect(computeCheckWorkers.id).toBe("jive-compute-test");
+    expect(renovateWorkers.id).toBe("renovate");
+    expect(observabilityMetrics.id).toBe("*");
+    expect(Option.map(organizationDefinition.findTeam(ADMIN_TEAM), (team) => team.resourceGrants)).toEqual(
+      Option.some([
+        {
+          kind: "resource",
+          provider: "compute",
+          resourceType: "worker",
+          module: "workers",
+          connectorMount: "computeDigitalOcean",
+          instance: "renovate",
+          maybeImmutableId: Option.none(),
+          maybeResourceName: Option.some("renovateWorkers"),
+          permissions: ["administer", "run"],
+        },
+        {
+          kind: "resource",
+          provider: "observability",
+          resourceType: "metric",
+          module: "metrics",
+          connectorMount: "maple",
+          instance: "*",
+          maybeImmutableId: Option.none(),
+          maybeResourceName: Option.some("observabilityMetrics"),
+          permissions: ["read"],
+        },
+      ]),
+    );
     expect(Option.map(organizationDefinition.findTeam("engineering"), (team) => team.resourceGrants)).toEqual(
       Option.some([
         {
@@ -337,6 +368,28 @@ describe("jive-sh declarative organizationDefinition", () => {
           maybeImmutableId: Option.none(),
           maybeResourceName: Option.some("computeCheckWorkers"),
           permissions: ["run"],
+        },
+        {
+          kind: "resource",
+          provider: "compute",
+          resourceType: "worker",
+          module: "workers",
+          connectorMount: "computeDigitalOcean",
+          instance: "renovate",
+          maybeImmutableId: Option.none(),
+          maybeResourceName: Option.some("renovateWorkers"),
+          permissions: ["administer", "run"],
+        },
+        {
+          kind: "resource",
+          provider: "observability",
+          resourceType: "metric",
+          module: "metrics",
+          connectorMount: "maple",
+          instance: "*",
+          maybeImmutableId: Option.none(),
+          maybeResourceName: Option.some("observabilityMetrics"),
+          permissions: ["read"],
         },
       ]),
     );
@@ -456,5 +509,356 @@ describe("teams Convex functions and permission enforcement", () => {
     await owner.mutation(fns.teams.setMemberTeams, { account: "acct-bob", teams: [ADMIN_TEAM] });
     await bob.mutation(fns.teams.removeMember, { account: "acct-alice" });
     await expect(alice.query(fns.keys.listPasskeys, {})).rejects.toThrow(/KeyAccessRefused/);
+  });
+
+  test("syncs admin and operators grants for renovate compute workers and wildcard maple observability metrics and routes connectors:on through them", async () => {
+    const computeComponent = Option.getOrThrow(Option.filter(Option.fromNullishOr<unknown>(componentsGeneric()["computeDigitalOcean"]), isGitHubComponent));
+    const mapleComponent = Option.getOrThrow(Option.filter(Option.fromNullishOr<unknown>(componentsGeneric()["maple"]), isGitHubComponent));
+
+    const t = convexTest(schema, {
+      "./app/_generated/api.ts": async () => ({}),
+      "./app/teams.ts": async () => teams,
+      "./app/keys.ts": async () => keys,
+      "./app/connectors.ts": async () => connectors,
+      "./app/repositoryAccounts.ts": async () => repositoryAccounts,
+    });
+    t.registerComponent("github", fakeConnectorSchema, emptyConnectorModules());
+    for (const mount of ["packageRegistryNpm", "backendHostConvex", "taskBoardJira", "cloudflare"]) {
+      t.registerComponent(mount, fakeConnectorSchema, emptyConnectorModules());
+    }
+    t.registerComponent("computeDigitalOcean", fakeConnectorSchema, {
+      "./component/_generated/api.ts": async () => ({}),
+      "./component/schema.ts": async () => ({ default: fakeConnectorSchema }),
+      "./component/connection.ts": async () => ({
+        types: fakeQuery({
+          args: {},
+          handler: async () => [{ provider: "compute", type: "worker", permissions: ["run", "administer"] }],
+        }),
+        schema: fakeQuery({
+          args: {},
+          handler: async () => [
+            {
+              provider: "compute",
+              resourceTypes: [
+                {
+                  name: "worker",
+                  module: "workers",
+                  label: "Workers",
+                  description: "Compute workers",
+                  permissions: ["run", "administer"],
+                  requires: { create: "run", get: "run", list: "administer", update: "administer", remove: "run" },
+                  spec: {},
+                  resource: {},
+                  changes: {},
+                  parent: {},
+                  idParts: ["pool", "name"],
+                  operations: [],
+                },
+              ],
+            },
+          ],
+        }),
+        forOrganization: fakeQuery({
+          args: { organization: v.string() },
+          handler: async (ctx, { organization: org }) => {
+            const rows = await ctx.db
+              .query("connections")
+              .withIndex("by_organization", (q) => q.eq("organization", org))
+              .take(256);
+            return rows.map((row) => ({
+              connection: row._id,
+              account: { id: row.accountId, name: row.accountName },
+              ...encodeNullExpiresAt({ expiresAt: Option.none() }),
+            }));
+          },
+        }),
+        allow: fakeMutation({
+          args: {
+            connection: v.string(),
+            organization: v.string(),
+            holder: v.string(),
+            grants: v.array(
+              v.object({
+                resourceType: v.string(),
+                instance: v.string(),
+                permission: v.string(),
+                immutableId: v.optional(v.string()),
+              }),
+            ),
+          },
+          handler: async (ctx, args) => {
+            const existing = await ctx.db
+              .query("grants")
+              .withIndex("by_connection_holder", (q) => q.eq("connection", args.connection).eq("holder", args.holder))
+              .take(256);
+            for (const row of existing) await ctx.db.delete(row._id);
+            for (const grant of args.grants) {
+              await ctx.db.insert("grants", {
+                connection: args.connection,
+                organization: args.organization,
+                holder: args.holder,
+                resourceType: grant.resourceType,
+                instance: grant.instance,
+                permission: grant.permission,
+                ...Record.getSomes({ immutableId: Option.fromUndefinedOr(grant.immutableId) }),
+              });
+            }
+          },
+        }),
+        seed: fakeMutation({
+          args: { organization: v.string(), accountId: v.string(), accountName: v.string() },
+          handler: async (ctx, args) => await ctx.db.insert("connections", args),
+        }),
+        readGrants: fakeQuery({
+          args: { connection: v.string(), holder: v.string() },
+          handler: async (ctx, args) =>
+            await ctx.db
+              .query("grants")
+              .withIndex("by_connection_holder", (q) => q.eq("connection", args.connection).eq("holder", args.holder))
+              .take(256),
+        }),
+      }),
+      "./component/workers.ts": async () => ({
+        create: fakeAction({
+          args: {
+            connection: v.string(),
+            caller: v.object({ holder: v.string(), organization: v.string() }),
+            spec: v.object({ pool: v.string(), name: v.string() }),
+          },
+          handler: async (ctx, args) => {
+            const grants = await ctx.runQuery(readGrantsRef, { connection: args.connection, holder: args.caller.holder });
+            const ok = grants.some((g) => g.resourceType === "worker" && g.permission === "run" && (g.instance === "*" || g.instance === args.spec.pool));
+            if (!ok) {
+              return { status: "refused", reason: `${args.caller.holder} has no grant of "run" on worker pool "${args.spec.pool}"` };
+            }
+            return { status: "created", resource: { id: `${args.spec.pool}/${args.spec.name}`, holderUsed: args.caller.holder } };
+          },
+        }),
+        list: fakeAction({
+          args: {
+            connection: v.string(),
+            caller: v.object({ holder: v.string(), organization: v.string() }),
+            parent: v.object({ pool: v.string() }),
+          },
+          handler: async (ctx, args) => {
+            const grants = await ctx.runQuery(readGrantsRef, { connection: args.connection, holder: args.caller.holder });
+            const ok = grants.some(
+              (g) => g.resourceType === "worker" && g.permission === "administer" && (g.instance === "*" || g.instance === args.parent.pool),
+            );
+            if (!ok) {
+              return { status: "refused", reason: `${args.caller.holder} has no grant of "administer" on worker pool "${args.parent.pool}"` };
+            }
+            return { status: "listed", items: [], holderUsed: args.caller.holder };
+          },
+        }),
+      }),
+    });
+    t.registerComponent("maple", fakeConnectorSchema, {
+      "./component/_generated/api.ts": async () => ({}),
+      "./component/schema.ts": async () => ({ default: fakeConnectorSchema }),
+      "./component/connection.ts": async () => ({
+        types: fakeQuery({
+          args: {},
+          handler: async () => [{ provider: "observability", type: "metric", permissions: ["read", "ingest"] }],
+        }),
+        schema: fakeQuery({
+          args: {},
+          handler: async () => [
+            {
+              provider: "observability",
+              resourceTypes: [
+                {
+                  name: "metric",
+                  module: "metrics",
+                  label: "Metrics",
+                  description: "Observability metrics",
+                  permissions: ["read", "ingest"],
+                  requires: { create: "ingest", get: "read", list: "read", update: "ingest", remove: "ingest" },
+                  spec: {},
+                  resource: {},
+                  changes: {},
+                  parent: {},
+                  idParts: ["namespace", "name"],
+                  operations: [
+                    {
+                      name: "query",
+                      requires: "read",
+                      idArguments: [],
+                      args: { id: { fieldType: { type: "string" }, optional: false } },
+                      returns: { type: "any" },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        forOrganization: fakeQuery({
+          args: { organization: v.string() },
+          handler: async (ctx, { organization: org }) => {
+            const rows = await ctx.db
+              .query("connections")
+              .withIndex("by_organization", (q) => q.eq("organization", org))
+              .take(256);
+            return rows.map((row) => ({
+              connection: row._id,
+              account: { id: row.accountId, name: row.accountName },
+              ...encodeNullExpiresAt({ expiresAt: Option.none() }),
+            }));
+          },
+        }),
+        allow: fakeMutation({
+          args: {
+            connection: v.string(),
+            organization: v.string(),
+            holder: v.string(),
+            grants: v.array(
+              v.object({
+                resourceType: v.string(),
+                instance: v.string(),
+                permission: v.string(),
+                immutableId: v.optional(v.string()),
+              }),
+            ),
+          },
+          handler: async (ctx, args) => {
+            const existing = await ctx.db
+              .query("grants")
+              .withIndex("by_connection_holder", (q) => q.eq("connection", args.connection).eq("holder", args.holder))
+              .take(256);
+            for (const row of existing) await ctx.db.delete(row._id);
+            for (const grant of args.grants) {
+              await ctx.db.insert("grants", {
+                connection: args.connection,
+                organization: args.organization,
+                holder: args.holder,
+                resourceType: grant.resourceType,
+                instance: grant.instance,
+                permission: grant.permission,
+                ...Record.getSomes({ immutableId: Option.fromUndefinedOr(grant.immutableId) }),
+              });
+            }
+          },
+        }),
+        seed: fakeMutation({
+          args: { organization: v.string(), accountId: v.string(), accountName: v.string() },
+          handler: async (ctx, args) => await ctx.db.insert("connections", args),
+        }),
+        readGrants: fakeQuery({
+          args: { connection: v.string(), holder: v.string() },
+          handler: async (ctx, args) =>
+            await ctx.db
+              .query("grants")
+              .withIndex("by_connection_holder", (q) => q.eq("connection", args.connection).eq("holder", args.holder))
+              .take(256),
+        }),
+      }),
+      "./component/metrics.ts": async () => ({
+        list: fakeAction({
+          args: {
+            connection: v.string(),
+            caller: v.object({ holder: v.string(), organization: v.string() }),
+            parent: v.object({ namespace: v.string() }),
+          },
+          handler: async (ctx, args) => {
+            const grants = await ctx.runQuery(readGrantsRef, { connection: args.connection, holder: args.caller.holder });
+            const ok = grants.some((g) => g.resourceType === "metric" && g.permission === "read" && g.instance === "*");
+            if (!ok) {
+              return { status: "refused", reason: `${args.caller.holder} has no grant of "read" on metrics "${args.parent.namespace}"` };
+            }
+            return { status: "listed", items: [{ id: `${args.parent.namespace}/runs`, holderUsed: args.caller.holder }] };
+          },
+        }),
+      }),
+    });
+
+    const owner = t.withIdentity(person("acct-owner", "owner"));
+    const operator = t.withIdentity(person("acct-operator", "member"));
+    const engineer = t.withIdentity(person("acct-engineer", "member"));
+    await owner.mutation(fns.teams.setMemberTeams, { account: "acct-operator", teams: ["operators"] });
+    await owner.mutation(fns.teams.setMemberTeams, { account: "acct-engineer", teams: ["engineering"] });
+
+    const doConnectionId = await t.mutation(computeComponent.connection.seed, {
+      organization,
+      accountId: "do-jive-sh",
+      accountName: "jive-sh-do",
+    });
+    const mapleConnectionId = await t.mutation(mapleComponent.connection.seed, {
+      organization,
+      accountId: "maple-jive-sh",
+      accountName: "jive-sh-maple",
+    });
+
+    const syncResult = await t.action(fns.teams.syncResourceGrants, {});
+    expect(syncResult.synced).toEqual([
+      { team: ADMIN_TEAM, mount: "computeDigitalOcean", connection: doConnectionId, grants: 2 },
+      { team: "operators", mount: "computeDigitalOcean", connection: doConnectionId, grants: 3 },
+      { team: ADMIN_TEAM, mount: "maple", connection: mapleConnectionId, grants: 1 },
+      { team: "operators", mount: "maple", connection: mapleConnectionId, grants: 1 },
+    ]);
+
+    // Admin and operators can create & list workers in the `renovate` pool; engineering is refused.
+    expect(
+      await owner.action(fns.connectors.on, {
+        provider: "compute",
+        resource: "worker",
+        action: "create",
+        args: { spec: { pool: "renovate", name: "runner" } },
+      }),
+    ).toMatchObject({
+      status: "answered",
+      result: { status: "created", resource: { id: "renovate/runner", holderUsed: teamHolder(ADMIN_TEAM) } },
+    });
+    expect(
+      await operator.action(fns.connectors.on, {
+        provider: "compute",
+        resource: "worker",
+        action: "list",
+        args: { parent: { pool: "renovate" } },
+      }),
+    ).toMatchObject({
+      status: "answered",
+      result: { status: "listed", holderUsed: teamHolder("operators") },
+    });
+    expect(
+      await engineer.action(fns.connectors.on, {
+        provider: "compute",
+        resource: "worker",
+        action: "create",
+        args: { spec: { pool: "renovate", name: "runner" } },
+      }),
+    ).toMatchObject({ status: "refused" });
+
+    // Admin and operators can read metrics in any namespace (wildcard `*`) on maple; engineering is refused.
+    expect(
+      await owner.action(fns.connectors.on, {
+        provider: "observability",
+        resource: "metric",
+        action: "list",
+        args: { parent: { namespace: "cicd" } },
+      }),
+    ).toMatchObject({
+      status: "answered",
+      result: { status: "listed", items: [{ id: "cicd/runs", holderUsed: teamHolder(ADMIN_TEAM) }] },
+    });
+    expect(
+      await operator.action(fns.connectors.on, {
+        provider: "observability",
+        resource: "metric",
+        action: "list",
+        args: { parent: { namespace: "cicd" } },
+      }),
+    ).toMatchObject({
+      status: "answered",
+      result: { status: "listed", items: [{ id: "cicd/runs", holderUsed: teamHolder("operators") }] },
+    });
+    expect(
+      await engineer.action(fns.connectors.on, {
+        provider: "observability",
+        resource: "metric",
+        action: "list",
+        args: { parent: { namespace: "cicd" } },
+      }),
+    ).toMatchObject({ status: "refused" });
   });
 });

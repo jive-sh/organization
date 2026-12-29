@@ -60,6 +60,8 @@ export const {
   ...teamAuth(organizationDefinition.policy),
   organization,
   installed: connectors,
+  declaredResources: organizationDefinition.resources,
+  workflows: organizationDefinition.workflows,
   maybeRepositoryAccounts: Option.some(repositoryAccounts),
   components: componentsGeneric(),
 });
