@@ -55,6 +55,7 @@ export const {
   sweepSubWorkflowTasks,
   resourceOfRun,
   callResource,
+  bindingImmutableIds,
 } = workflowFunctions(
   {
     workflowNames,

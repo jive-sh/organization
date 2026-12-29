@@ -82,6 +82,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "sweepSubWorkflowTasks",
       "resourceOfRun",
       "callResource",
+      "bindingImmutableIds",
       "modelGroups",
     ];
     const compute = ["prepare", "prepareComponent", "wake", "launch", "worker", "claim", "settle", "launched"];
