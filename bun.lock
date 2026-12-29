@@ -20,7 +20,7 @@
         "jive-connector-github": "0.11.0",
         "jive-connector-jira": "0.3.0",
         "jive-connector-maple": "0.3.0",
-        "jive-connector-npm": "0.8.0",
+        "jive-connector-npm": "0.8.2",
         "jive-resource-provider-compute": "0.2.1",
         "jive-resource-provider-git-host": "0.2.0",
         "jive-resource-provider-observability": "0.3.0",
@@ -259,7 +259,7 @@
 
     "jive-connector-maple": ["jive-connector-maple@0.3.0", "", { "dependencies": { "effect": "4.2.2", "jive-abstract-connector": "0.14.0", "jive-resource-provider-observability": "0.3.0" }, "peerDependencies": { "convex": "^1.48.0" } }, "sha512-fqkrS/ws2JyQQJPsEOBI4kiDtGRvVOna30BWsr//GwOz/vaPK9RzRvNH65isl0KghXAM2/nKXAVFGM5BUH1Z1A=="],
 
-    "jive-connector-npm": ["jive-connector-npm@0.8.0", "", { "dependencies": { "effect": "^4.0.0", "fflate": "^0.8.3", "jive-abstract-connector": "0.18.0", "jive-resource-provider-package-registry": "0.3.0", "jose": "6.2.18", "validate-npm-package-name": "8.0.0" }, "peerDependencies": { "convex": "^1.48.0" } }, "sha512-l5YSdlRvTSJDupGH5D0vCvT5b12he5QO8BXnqq4sCEZjRSYg2cXhyckb0q/woPOLNYgPgMgZQ6Syn3ev2oAJWg=="],
+    "jive-connector-npm": ["jive-connector-npm@0.8.2", "", { "dependencies": { "effect": "^4.0.0", "fflate": "^0.8.3", "jive-abstract-connector": "0.18.0", "jive-resource-provider-package-registry": "0.3.0", "jose": "6.2.18", "validate-npm-package-name": "8.0.0" }, "peerDependencies": { "convex": "^1.48.0" } }, "sha512-bR9GanDhC3B9oidiYcc7euxHjbpra3UdvFYnUmEcjhOmx6dSkgEXCZVIHcM3SDsG/C8iKvpSN0CjFaBb8adw7g=="],
 
     "jive-resource-provider-backend-host": ["jive-resource-provider-backend-host@0.2.0", "", { "dependencies": { "jive-abstract-resource-provider": "0.3.1" }, "peerDependencies": { "convex": "^1.48.0", "effect": "^4.0.0", "typescript": "^5.9.3" } }, "sha512-HsGp0a+HYGKa65WXtVdOngoWi50rb3kNZO5uzLTRhvZ0daTEs6ulzVkfmT2S4kZJTuIxHRgHQkDbay/b1J9CWg=="],
 
@@ -330,6 +330,8 @@
     "jive-connector-maple/effect": ["effect@4.2.2", "", {}, "sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg=="],
 
     "jive-connector-maple/jive-abstract-connector": ["jive-abstract-connector@0.14.0", "", { "dependencies": { "@effect/platform-bun": "^4.0.0", "effective-modules": "0.3.1-effect4", "jive-abstract-library": "0.19.1", "jive-abstract-resource-provider": "0.2.0" }, "optionalDependencies": { "jive-abstract-connector-darwin-arm64": "npm:jive-abstract-connector@0.14.0-latest-darwin-arm64", "jive-abstract-connector-darwin-x64": "npm:jive-abstract-connector@0.14.0-latest-darwin-x64", "jive-abstract-connector-linux-arm64": "npm:jive-abstract-connector@0.14.0-latest-linux-arm64", "jive-abstract-connector-linux-x64": "npm:jive-abstract-connector@0.14.0-latest-linux-x64", "jive-abstract-connector-windows-x64": "npm:jive-abstract-connector@0.14.0-latest-windows-x64" }, "peerDependencies": { "convex": "^1.48.0", "effect": "^4.0.0", "typescript": "^5.9.3" }, "hasInstallScript": true, "bin": { "jive-connector": "bin/jive-connector" } }, "sha512-4gybSobWCMao3ebx7Paj00qMMVR5VJzR+Wmf+ggEw3B7ebLc1jHQnuQD8y6tYoJfYVYy3xHUXd3XTXuyhk2Exg=="],
+
+    "jive-connector-npm/effect": ["effect@4.2.2", "", {}, "sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg=="],
 
     "jive-connector-npm/fflate": ["fflate@0.8.4", "", {}, "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ=="],
 
