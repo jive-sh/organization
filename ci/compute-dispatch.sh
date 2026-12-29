@@ -40,8 +40,9 @@ jq -e --arg sha "$GITHUB_SHA" --arg pool "$pool" '
   .compute_head == $sha and .compute_approval == $pool and
   ([.package,.version,.expected_head] | all(. == null or . == ""))' <<<"$inputs" >/dev/null
 jq -e '.name == "jive-sh-organization" and .jive.organization.name == "jive-sh" and
-  .jive.cicd.deploy.branches.main == ["Production"] and .jive.cicd.deploy.previews == false and
-  .jive.cicd.deploy.sequentially == true' package.json >/dev/null
+  (.jive | has("cicd") | not) and (.scripts | has("jive:cicd:get-config") | not) and
+  .scripts["jive:cicd:build:plan"] == "jive-organization cicd build-plan" and
+  .scripts["jive:cicd:deploy:plan"] == "jive-organization cicd deploy-plan"' package.json >/dev/null
 
 phase=release
 # The run reads one connection and one pool: the ones the manifest binds the workers to.

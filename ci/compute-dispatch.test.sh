@@ -136,7 +136,9 @@ done
   # So does a pin that isn't what is installed, and one that is no version but a range.
   cp package.json "$work/package.json"
   for changed in '.dependencies["jive-abstract-organization"]="0.0.1"' '.dependencies["jive-abstract-organization"] |= "^" + .' \
-    'del(.dependencies["jive-abstract-organization"])' '.jive.organization.namedResources=[]'; do
+    'del(.dependencies["jive-abstract-organization"])' '.jive.organization.namedResources=[]' \
+    '.jive.cicd={}' '.scripts["jive:cicd:get-config"]="jive-organization cicd get-config"' \
+    '.scripts["jive:cicd:build:plan"]="echo ok"' '.scripts["jive:cicd:deploy:plan"]="echo ok"'; do
     jq "$changed" "$work/package.json" > package.json
     stopped "$readback"
     stopped "$check"
