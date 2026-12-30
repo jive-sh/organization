@@ -4,9 +4,9 @@ import { actionGeneric, defineSchema, makeFunctionReference, mutationGeneric, qu
 import { v, type Infer } from "convex/values";
 import { Array as Arr, Option, Record, Schema } from "effect";
 import { compute } from "jive-resource-provider-compute";
-import crons from "../src/convex/crons";
-import { organization } from "../src/convex/organization";
-import * as renovate from "../src/convex/renovate";
+import crons from "../dist/convex/crons";
+import { organization } from "../dist/convex/organization";
+import * as renovate from "../dist/convex/renovate";
 import {
   buildRenovateWorkerSpec,
   DEFAULT_AUTODISCOVER_FILTER,
@@ -19,8 +19,8 @@ import {
   WORKER_NAME_PATTERN,
   type SweepArgs,
   type SweepResult,
-} from "../src/convex/renovate";
-import schema from "../src/convex/schema";
+} from "../dist/convex/renovate";
+import schema from "../dist/convex/schema";
 
 const callerValidator = v.object({ holder: v.string(), organization: v.string() });
 const grantValidator = v.object({

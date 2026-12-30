@@ -11,6 +11,7 @@
     "isolatedModules": true,
     "resolveJsonModule": true,
     "allowJs": true,
+    "rootDirs": ["./src/extensions", "./dist/convex"],
     "types": ["bun"]
   },
   "include": ["src", "test", "ci/prepare-legacy.ts"],

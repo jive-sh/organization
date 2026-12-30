@@ -6,9 +6,9 @@ import { v } from "convex/values";
 import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { Array, Option, Record } from "effect";
 import manifest from "../package.json";
-import * as computeLauncher from "../src/convex/computeLauncher";
-import { platformOf } from "../src/convex/platform";
-import schema from "../src/convex/schema";
+import * as computeLauncher from "../dist/convex/computeLauncher";
+import { platformOf } from "../dist/convex/platform";
+import schema from "../dist/convex/schema";
 import { at, NOTHING } from "./answers";
 import {
   begin,

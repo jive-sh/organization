@@ -16,7 +16,7 @@ const valueOf = (env: string, name: string) =>
  * test can write to a cloud deployment.
  */
 const localDeploymentUrl = async (): Promise<string> => {
-  const env = await Bun.file(new URL("../.env.local", import.meta.url)).text();
+  const env = await Bun.file(new URL("../dist/.env.local", import.meta.url)).text();
   const deployment = valueOf(env, "CONVEX_DEPLOYMENT");
   const url = valueOf(env, "CONVEX_URL");
   if (!deployment.startsWith("anonymous:") || !url.startsWith("http://127.0.0.1:")) {

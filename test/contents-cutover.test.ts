@@ -10,8 +10,8 @@ import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts";
 import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts";
 import { workflows as previous } from "../.files/legacy/docs03/generated/workflows";
 import manifest from "../package.json";
-import schema from "../src/convex/schema";
-import * as installation from "../src/convex/workflows";
+import schema from "../dist/convex/schema";
+import * as installation from "../dist/convex/workflows";
 
 const hourly = "commandDocMaintenanceHourly";
 const child = "commandDocMaintenance";

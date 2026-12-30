@@ -22,11 +22,11 @@ import {
   GITHUB_OWNER_ID_VARIABLE,
   SHARED_PIPELINE_WORKFLOW_REF,
 } from "jive-abstract-organization/app/index.js";
-import * as connectors from "../src/convex/connectors";
-import http from "../src/convex/http";
-import { organization } from "../src/convex/organization";
-import * as repositoryAccounts from "../src/convex/repositoryAccounts";
-import schema from "../src/convex/schema";
+import * as connectors from "../dist/convex/connectors";
+import http from "../dist/convex/http";
+import { organization } from "../dist/convex/organization";
+import * as repositoryAccounts from "../dist/convex/repositoryAccounts";
+import schema from "../dist/convex/schema";
 import { at, NOTHING } from "./answers";
 
 const GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com";

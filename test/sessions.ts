@@ -2,14 +2,14 @@ import { makeFunctionReference, type FunctionReference } from "convex/server";
 import type { TestConvex } from "convex-test";
 import { Option } from "effect";
 import { deriveOrgSessionToken, sha256Hex, type SessionSyncEvent } from "jive-abstract-organization/app/index.js";
-import { organization } from "../src/convex/organization";
-import type schema from "../src/convex/schema";
+import { organization } from "../dist/convex/organization";
+import type schema from "../dist/convex/schema";
 
 type App = TestConvex<typeof schema>;
 
 export const sessionModules = {
-  "./app/sessionSync.ts": () => import("../src/convex/sessionSync"),
-  "./app/teams.ts": () => import("../src/convex/teams"),
+  "./app/sessionSync.ts": () => import("../dist/convex/sessionSync"),
+  "./app/teams.ts": () => import("../dist/convex/teams"),
 };
 
 const applyEvent = makeFunctionReference<"mutation", { seq: number; sentAt: number; event: SessionSyncEvent }>("sessionSync:_applyEvent");

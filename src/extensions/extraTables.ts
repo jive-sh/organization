@@ -1,20 +1,5 @@
-import { computeLauncherTables } from "@jive-sh/workflow-platform";
-import { defineSchema, defineTable } from "convex/server";
+import { defineTable } from "convex/server";
 import { v } from "convex/values";
-import {
-  commentTables,
-  connectorCliTables,
-  dependencyTables,
-  keyTables,
-  proposalTables,
-  repositoryAccountTables,
-  resourceTables,
-  sessionSyncTables,
-  spendingLimitTables,
-  teamTables,
-  workerTables,
-  workflowAdmissionTables,
-} from "jive-abstract-organization/app/index.js";
 import { npmTrustPrivateTargets } from "./npmTrustSchema";
 
 // A zero-count replay must not erase how much changed in the original transaction.
@@ -48,6 +33,7 @@ export const filesystemCreation = v.object({
   shareId: v.string(),
   region: v.string(),
 });
+
 export const readyProofShare = v.object({
   status: v.literal("found"),
   shareId: v.string(),
@@ -55,6 +41,7 @@ export const readyProofShare = v.object({
   vpcIds: v.array(v.string()),
   ready: v.literal(true),
 });
+
 const proofPlacement = v.object({
   run: v.string(),
   worker: v.string(),
@@ -111,24 +98,11 @@ const computeProofs = defineTable({
   cleanedAt: v.optional(v.number()),
 }).index("by_allocation", ["allocationAttempted"]);
 
-/** Connections, CLI v2 connector aliases/defaults/bindings, workflow resources, worker records, compute machines, organization keys, proposals, comments, and workflow controls. */
-export default defineSchema({
-  ...repositoryAccountTables,
-  ...resourceTables,
-  ...connectorCliTables,
-  ...dependencyTables,
+/** Organization-specific Convex tables merged into the generated schema by `jive-organization cicd build`. */
+export const extraTables = {
   npmTrustPrivateTargets,
-  ...workerTables,
-  ...computeLauncherTables,
   computeMigrations,
   computeProofs,
   convexUsageSnapshots,
   observabilityDashboards,
-  ...proposalTables,
-  ...commentTables,
-  ...spendingLimitTables,
-  ...workflowAdmissionTables,
-  ...keyTables,
-  ...teamTables,
-  ...sessionSyncTables,
-});
+};

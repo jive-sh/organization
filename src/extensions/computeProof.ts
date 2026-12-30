@@ -22,7 +22,7 @@ import { workflows } from "./installedWorkflows";
 import { platformOf } from "./platform";
 import { maybePoolConnectionOf } from "./proofPool";
 import { internalReference } from "./references";
-import { filesystemCreation, readyProofShare } from "./schema";
+import { filesystemCreation, readyProofShare } from "./extraTables";
 import type schema from "./schema";
 
 type Model = DataModelFromSchemaDefinition<typeof schema>;

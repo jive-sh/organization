@@ -4,7 +4,12 @@ The organization `jive-sh` on Jive: its Convex server, made with `jive create or
 [jive-abstract-organization](https://github.com/jive-sh/jive-abstract-organization). Jive hosts the server (managed),
 or the organization runs it (self-hosted), as the organization chose when it was created on Jive.
 
-- `src/convex/` is the Convex app. `installed.ts` lists what the organization installs:
+- `src/index.ts` declares the `jive-sh` organization Alchemy-style using `jive-abstract-organization` (`0.87.0+`):
+  all 7 connectors (`github`, `packageRegistryNpm`, `backendHostConvex`, `taskBoardJira`, `cloudflare`,
+  `computeDigitalOcean`, `maple`), workflows, resources, teams, worker/compute/repository-account wiring, and custom
+  organization extensions under `src/extensions/`. `jive-organization cicd build` compiles `src/index.ts` and merges
+  `src/extensions/` into the deployable Convex app under `dist/` (`dist/convex.json` and `dist/convex/*.ts`), with no
+  hand-written `src/convex/` boilerplate or root `convex.json`. What the organization installs:
   - hourly AI Collab Contents maintenance. The native timer in `commandDocMaintenanceHourly` dispatches a
     `commandDocMaintenance` task for each configured project tab. The Contents step requires a worker with
     the document-scoped `ContentsDocs` connection.

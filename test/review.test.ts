@@ -17,13 +17,13 @@ import * as steps from "@jive-sh/workflow-platform/component/steps.ts";
 import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import { activityOfGraph, type WorkflowGraph } from "@jive-sh/workflow-platform";
-import { workflows as installed } from "../src/convex/installedWorkflows";
-import * as installation from "../src/convex/workflows";
-import { platformOf } from "../src/convex/platform";
-import * as workflowView from "../src/convex/workflowView";
-import { organization } from "../src/convex/organization";
-import schema from "../src/convex/schema";
-import { workerModelResources, workflowNames } from "../src/convex/installed";
+import { workflows as installed } from "../dist/convex/installedWorkflows";
+import * as installation from "../dist/convex/workflows";
+import { platformOf } from "../dist/convex/platform";
+import * as workflowView from "../dist/convex/workflowView";
+import { organization } from "../dist/convex/organization";
+import schema from "../dist/convex/schema";
+import { workerModelResources, workflowNames } from "../dist/convex/installed";
 import manifest from "../package.json";
 import { at, NOTHING } from "./answers";
 
@@ -304,7 +304,7 @@ test("all seven installed definitions retain their identities, labeled queues an
     if (workflow !== "skillRefinement") continue;
     const groups = Option.getOrThrow(Option.fromUndefinedOr(skillRefinement.graph.modelGroups));
     expect(Object.keys(Option.getOrThrow(Option.fromUndefinedOr(skillRefinement.graph.resources))).sort()).toEqual(
-      [...workerModelResources.skillRefinement].sort(),
+      [...Option.getOrThrow(Record.get(workerModelResources, "skillRefinement"))].sort(),
     );
     for (const [id, group] of Object.entries(groups)) {
       expect(at(runtime, "modelGroups", id, "active")).toEqual(NOTHING);

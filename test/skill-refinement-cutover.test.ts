@@ -1,5 +1,5 @@
-import * as sessionSync from "../src/convex/sessionSync";
-import * as teams from "../src/convex/teams";
+import * as sessionSync from "../dist/convex/sessionSync";
+import * as teams from "../dist/convex/teams";
 import { adminSession, session, syncEvent } from "./sessions";
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { componentsGeneric, type ApiFromModules, type PaginationOptions } from "convex/server";
@@ -15,12 +15,12 @@ import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflow
 import { skillRefinement as previous } from "../.files/legacy/v07/generated/workflows";
 import { skillRefinement as deployed } from "../.files/legacy/v08/generated/workflows";
 import manifest from "../package.json";
-import { organization, workerModelResources } from "../src/convex/installed";
-import schema from "../src/convex/schema";
-import { guardedRegistration } from "../src/convex/skillRefinementRegistration";
-import * as workers from "../src/convex/workers";
-import * as installation from "../src/convex/workflows";
-import * as workflowView from "../src/convex/workflowView";
+import { organization, workerModelResources } from "../dist/convex/installed";
+import schema from "../dist/convex/schema";
+import { guardedRegistration } from "../dist/convex/skillRefinementRegistration";
+import * as workers from "../dist/convex/workers";
+import * as installation from "../dist/convex/workflows";
+import * as workflowView from "../dist/convex/workflowView";
 import { runManagedTurn } from "../src/recovery/skillRefinement";
 import { at, NOTHING, recordOf } from "./answers";
 import { modelGroups, offers, platformModules } from "./refinement-platform";

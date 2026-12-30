@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Option } from "effect";
 import manifest from "../package.json";
-import { maybePoolConnectionOf } from "../src/convex/proofPool";
+import { maybePoolConnectionOf } from "../dist/convex/proofPool";
 
 /** Which connection the compute proof may use: the manifest's one worker pool for it, or none. */
 

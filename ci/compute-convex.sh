@@ -8,6 +8,10 @@ convexCli() (
     esac
   done < <(compgen -e)
   export CONVEX_DEPLOYMENT=
+  if [[ -f dist/convex.json && ! -f convex.json ]]; then
+    cd dist
+    exec timeout -k 5s 35s ../node_modules/.bin/convex "$@"
+  fi
   exec timeout -k 5s 35s node_modules/.bin/convex "$@"
 )
 

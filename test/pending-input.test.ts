@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { lineIdOf } from "@jive-sh/workflow-platform";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import { Record } from "effect";
-import { canReadPending, compatibleInput } from "../src/convex/skillRefinementUpgrade";
+import { canReadPending, compatibleInput } from "../dist/convex/skillRefinementUpgrade";
 
 /** Which queued work of Skill refinement 0.8.0 or 0.9.1/0.9.2 the 0.11.0 worker may take over. Every condition by itself: one that is missed hands a worker work it can't read. */
 
