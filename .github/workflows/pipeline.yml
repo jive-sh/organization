@@ -51,12 +51,12 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
-      - run: bun run prepare:legacy
+      - run: bun run jive:cicd:build
       - name: Generate Convex bindings and test the deploy on an anonymous backend
         run: |
           unset "${!CONVEX_@}"
-          CONVEX_AGENT_MODE=anonymous bunx convex dev --once --typecheck disable --start 'bun test ./test/deploy.local.ts'
-          test -s src/convex/_generated/api.d.ts
+          (cd dist && CONVEX_AGENT_MODE=anonymous ../node_modules/.bin/convex dev --once --typecheck disable --start 'cd .. && bun test ./test/deploy.local.ts')
+          test -s dist/convex/_generated/api.d.ts
 
   pipeline:
     name: Pipeline
