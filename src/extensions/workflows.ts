@@ -29,6 +29,7 @@ export const {
   unboundResources,
   resourceRequirements,
   createTask,
+  deliverResourceEvent,
   moveToFront,
   requeueTask,
   setTaskFields,

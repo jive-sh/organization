@@ -74,6 +74,7 @@ export const {
   recordFeedback,
   retractFeedback,
   forgetFile,
+  references,
 } = workerFunctions(access);
 
 /** The comment calls of `WorkflowComments`, for the runs of `commentAnswering` whose step lists it. */
