@@ -1,7 +1,14 @@
 import { Option } from "effect";
 import {
   ADMIN_TEAM,
+  CONNECTOR_SPEC_DEFAULTS,
+  ORGANIZATION_COMPUTE_DEFAULTS,
   ORGANIZATION_DEFAULTS,
+  ORGANIZATION_DEPENDENCIES_DEFAULTS,
+  ORGANIZATION_EXTENSIONS_DEFAULTS,
+  ORGANIZATION_FEEDBACK_DEFAULTS,
+  ORGANIZATION_REPOSITORY_ACCOUNTS_DEFAULTS,
+  ORGANIZATION_WORKERS_DEFAULTS,
   RESOURCE_METADATA_DEFAULTS,
   TEAM_DEFAULTS,
   connector,
@@ -10,7 +17,15 @@ import {
   orgPermissions,
   resourceGroup,
   resourceProvider,
-} from "jive-abstract-organization/app/index.js";
+} from "jive-abstract-organization";
+import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
+import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
+import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
+import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
+import { workflowNames as computeWorkflowNames } from "jive-agentic-workflow-compute-check/workflow-names";
+import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
+import { retraction } from "jive-agentic-workflow-skill-refinement";
+import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import { cloudflareIdentity } from "jive-connector-cloudflare";
 import { convexIdentity } from "jive-connector-convex";
 import { digitalOceanIdentity } from "jive-connector-digitalocean";
@@ -21,63 +36,54 @@ import { npmIdentity } from "jive-connector-npm";
 import { compute } from "jive-resource-provider-compute";
 import { gitHost } from "jive-resource-provider-git-host";
 import { observability } from "jive-resource-provider-observability";
-import { organization, workflowNames } from "./installed";
-import { workflows } from "./installedWorkflows";
+import manifest from "../package.json";
+import { computeScope } from "./extensions/computeScope";
 
 export const github = connector({
+  ...CONNECTOR_SPEC_DEFAULTS,
   mount: "github",
   identity: githubIdentity,
-  requestedResources: true,
-  modelGroups: false,
-  movesFrom: [],
+  componentEnv: { REQUIRE_ACCOUNT_ACTIVATION: "true" },
 });
 
 export const packageRegistryNpm = connector({
+  ...CONNECTOR_SPEC_DEFAULTS,
   mount: "packageRegistryNpm",
   identity: npmIdentity,
-  requestedResources: true,
-  modelGroups: false,
-  movesFrom: [],
+  componentEnv: { REQUIRE_ACCOUNT_ACTIVATION: "true" },
 });
 
 export const backendHostConvex = connector({
+  ...CONNECTOR_SPEC_DEFAULTS,
   mount: "backendHostConvex",
   identity: convexIdentity,
-  requestedResources: true,
-  modelGroups: false,
-  movesFrom: [],
 });
 
 export const taskBoardJira = connector({
+  ...CONNECTOR_SPEC_DEFAULTS,
   mount: "taskBoardJira",
   identity: jiraIdentity,
-  requestedResources: true,
-  modelGroups: false,
-  movesFrom: [],
+  componentEnv: { REQUIRE_ACCOUNT_ACTIVATION: "true" },
 });
 
 export const cloudflare = connector({
+  ...CONNECTOR_SPEC_DEFAULTS,
   mount: "cloudflare",
   identity: cloudflareIdentity,
-  requestedResources: true,
-  modelGroups: false,
-  movesFrom: [],
+  componentEnv: { REQUIRE_ACCOUNT_ACTIVATION: "true" },
 });
 
 export const computeDigitalOcean = connector({
+  ...CONNECTOR_SPEC_DEFAULTS,
   mount: "computeDigitalOcean",
   identity: digitalOceanIdentity,
-  requestedResources: true,
-  modelGroups: false,
-  movesFrom: [],
+  componentEnv: { WORKER_SCOPED_POOL: computeScope.workerScopedPool },
 });
 
 export const maple = connector({
+  ...CONNECTOR_SPEC_DEFAULTS,
   mount: "maple",
   identity: mapleIdentity,
-  requestedResources: true,
-  modelGroups: false,
-  movesFrom: [],
 });
 
 export const gitHostProvider = resourceProvider(gitHost);
@@ -163,15 +169,67 @@ export const operatorsTeam = defineTeam({
 
 /**
  * Declarative Infrastructure-as-Code definition of the `jive-sh` organization: its installed connectors, workflows,
- * declared resources, and teams. The built-in `admin` team (`orgPermissions.all`) carries Renovate compute and Maple
- * observability metric read grants alongside full administrative capabilities.
+ * declared resources, teams, worker/compute/repository-account wiring, and custom Convex extensions under
+ * `src/extensions/`. `jive-organization cicd build` compiles this file into `dist/convex/`.
  */
 export const organizationDefinition = createOrganization({
   ...ORGANIZATION_DEFAULTS,
-  name: organization,
+  name: manifest.jive.organization.name,
   connectors: [github, packageRegistryNpm, backendHostConvex, taskBoardJira, cloudflare, computeDigitalOcean, maple],
-  workflowNames,
-  workflows,
+  workflows: [
+    computeCheck,
+    computeMountCheck,
+    withoutStyleJudge(commentAnswering.graph),
+    {
+      ...skillRefinement,
+      maybeReview: Option.some({ step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" }),
+    },
+    commandDocMaintenance,
+    commandDocMaintenanceHourly,
+    dependencyUpdates,
+  ],
   resources: [coreRepositories, computeCheckWorkers, renovateWorkers, observabilityMetrics],
   teams: [adminTeam, engineeringTeam, operatorsTeam],
+  maybeWorkers: Option.some({
+    ...ORGANIZATION_WORKERS_DEFAULTS,
+    workWorkflows: [skillRefinement.name, ...computeWorkflowNames],
+    intakeWorkflows: [skillRefinement.name],
+    workerModelResources: {
+      [skillRefinement.name]: ["writer1", "writer2", "writer3", "writer4", "jev"],
+    },
+    requirePackageVersionFor: [skillRefinement.name],
+    maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
+    maybeFeedback: Option.some({
+      ...ORGANIZATION_FEEDBACK_DEFAULTS,
+      workflow: skillRefinement.name,
+      maybeRetraction: Option.some(retraction),
+    }),
+  }),
+  maybeCompute: Option.some({
+    ...ORGANIZATION_COMPUTE_DEFAULTS,
+    mount: "computeDigitalOcean",
+    system: "digitalocean",
+    maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
+    launcher: true,
+  }),
+  maybeRepositoryAccounts: Option.some({
+    ...ORGANIZATION_REPOSITORY_ACCOUNTS_DEFAULTS,
+    additionalAccountMounts: ["github"],
+  }),
+  maybeDependencies: Option.some({
+    ...ORGANIZATION_DEPENDENCIES_DEFAULTS,
+    checkWriteAccess: true,
+    trackedLockAdd: true,
+    maybeInstallBlocked: Option.some("Lockfile preparation is disabled for this organization."),
+  }),
+  comments: true,
+  proposals: true,
+  maybeExtensions: Option.some({
+    ...ORGANIZATION_EXTENSIONS_DEFAULTS,
+    directory: "src/extensions",
+    maybeExtraTablesModule: Option.some("./extraTables"),
+    overrideModules: ["installedWorkflows", "workflows", "workers", "computeLauncher", "dependencies"],
+  }),
 });
+
+export default organizationDefinition;

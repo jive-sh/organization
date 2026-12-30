@@ -13,8 +13,8 @@ import {
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js";
 import { v } from "convex/values";
 import { Array, Option, Record, Schema, Struct } from "effect";
-import * as computeProof from "../src/convex/computeProof";
-import schema from "../src/convex/schema";
+import * as computeProof from "../dist/convex/computeProof";
+import schema from "../dist/convex/schema";
 import { NOTHING } from "./answers";
 import {
   begin,

@@ -5,11 +5,11 @@ import { v } from "convex/values";
 import { Array, Option } from "effect";
 import { deriveOrgSessionToken } from "jive-abstract-organization/app/index.js";
 import { adminSession, session, sessionModules, syncEvent } from "./sessions";
-import * as npmTrust from "../src/convex/npmTrust";
-import audited from "../src/convex/npmTrustTargets.json";
-import { organization } from "../src/convex/organization";
-import { npmTrustTarget } from "../src/convex/npmTrustSchema";
-import schema from "../src/convex/schema";
+import * as npmTrust from "../dist/convex/npmTrust";
+import audited from "../dist/convex/npmTrustTargets.json";
+import { organization } from "../dist/convex/organization";
+import { npmTrustTarget } from "../dist/convex/npmTrustSchema";
+import schema from "../dist/convex/schema";
 
 /** Which packages npm may trust this organization's pipelines for: who sees them, and what a repository's own binding takes away. */
 

@@ -5,8 +5,8 @@ import { v } from "convex/values";
 import { lineIdOf } from "@jive-sh/workflow-platform";
 import { Array, Option } from "effect";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
-import schema from "../src/convex/schema";
-import { guardedRegistration } from "../src/convex/skillRefinementRegistration";
+import schema from "../dist/convex/schema";
+import { guardedRegistration } from "../dist/convex/skillRefinementRegistration";
 import { NOTHING } from "./answers";
 
 /** When a new version of Skill refinement may be registered over the one that runs, on a platform that answers what each test says. */

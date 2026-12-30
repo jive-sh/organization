@@ -19,11 +19,11 @@ import {
 import { v } from "convex/values";
 import { Array, Option, Predicate, Schema } from "effect";
 import { npmIdentity } from "jive-connector-npm";
-import * as connectors from "../src/convex/connectors";
-import * as keys from "../src/convex/keys";
-import * as npmTrust from "../src/convex/npmTrust";
-import { organization } from "../src/convex/organization";
-import schema from "../src/convex/schema";
+import * as connectors from "../dist/convex/connectors";
+import * as keys from "../dist/convex/keys";
+import * as npmTrust from "../dist/convex/npmTrust";
+import { organization } from "../dist/convex/organization";
+import schema from "../dist/convex/schema";
 import { at, NOTHING, recordOf } from "./answers";
 
 const makeConnectionKey = (version = 1): string => `${version}:${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")}`;

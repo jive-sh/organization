@@ -24,9 +24,9 @@ import { v } from "convex/values";
 import { convexTest } from "convex-test";
 import { Option, Predicate, Record, Schema } from "effect";
 import { ADMIN_TEAM, teamHolder, validateOrganizationDefinition } from "jive-abstract-organization/app/index.js";
-import * as connectors from "../src/convex/connectors";
-import * as keys from "../src/convex/keys";
-import { organization } from "../src/convex/organization";
+import * as connectors from "../dist/convex/connectors";
+import * as keys from "../dist/convex/keys";
+import { organization } from "../dist/convex/organization";
 import {
   abstractOrganizationRepo,
   computeCheckWorkers,
@@ -35,10 +35,10 @@ import {
   organizationDefinition,
   organizationRepo,
   renovateWorkers,
-} from "../src/convex/organizationDefinition";
-import * as repositoryAccounts from "../src/convex/repositoryAccounts";
-import schema from "../src/convex/schema";
-import * as teams from "../src/convex/teams";
+} from "../src/index";
+import * as repositoryAccounts from "../dist/convex/repositoryAccounts";
+import schema from "../dist/convex/schema";
+import * as teams from "../dist/convex/teams";
 
 const makeConnectionKey = (version = 1): string => `${version}:${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")}`;
 

@@ -18,9 +18,9 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
    */
   test("the deploy pushes the app and registers its workflows, and no one without the deployment's key or a token the server trusts can call any of it", async () => {
     const config = Schema.decodeUnknownSync(Schema.Struct({ adminKey: Schema.String }))(
-      await Bun.file(new URL("../.convex/local/default/config.json", import.meta.url)).json(),
+      await Bun.file(new URL("../dist/.convex/local/default/config.json", import.meta.url)).json(),
     );
-    const envBefore = await Bun.file(new URL("../.env.local", import.meta.url)).text();
+    const envBefore = await Bun.file(new URL("../dist/.env.local", import.meta.url)).text();
     await Effect.runPromise(
       pipe(
         Effect.gen(function* () {
@@ -261,6 +261,6 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     expect(
       await newClient().mutation(makeFunctionReference<"mutation">("connectors:markPasskeyVerified"), { sessionToken, connectionId: "packageRegistryNpm:1" }),
     ).toMatchObject({ status: "refused" });
-    expect(await Bun.file(new URL("../.env.local", import.meta.url)).text()).toBe(envBefore);
+    expect(await Bun.file(new URL("../dist/.env.local", import.meta.url)).text()).toBe(envBefore);
   });
 });

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { convexTest } from "convex-test";
 import { makeFunctionReference, internalMutationGeneric } from "convex/server";
-import * as computeLauncher from "../src/convex/computeLauncher";
-import schema from "../src/convex/schema";
+import * as computeLauncher from "../dist/convex/computeLauncher";
+import schema from "../dist/convex/schema";
 
 /** What the deploy's readback says of the compute launcher, which decides whether a release is taken as active. */
 

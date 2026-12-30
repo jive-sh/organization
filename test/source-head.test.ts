@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { Array, Option } from "effect";
-import { findSourceHead } from "../src/convex/sourceHead";
+import { findSourceHead } from "../dist/convex/sourceHead";
 
 /** The commit Add connector and Add workflow build on: the head of the very repository the deploy recorded, or none. */
 

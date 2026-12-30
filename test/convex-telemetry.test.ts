@@ -4,8 +4,8 @@ import { actionGeneric, defineSchema, makeFunctionReference, mutationGeneric, qu
 import { v } from "convex/values";
 import { Array as Arr, Option, Schema } from "effect";
 import { dashboardChanges, dashboardSpec, metricBatchItem, type DashboardResource, type MetricBatchItem } from "jive-resource-provider-observability";
-import * as connectors from "../src/convex/connectors";
-import * as convexTelemetry from "../src/convex/convexTelemetry";
+import * as connectors from "../dist/convex/connectors";
+import * as convexTelemetry from "../dist/convex/convexTelemetry";
 import {
   buildScrapeHealthMetrics,
   computeDeploymentMetricBatch,
@@ -13,11 +13,11 @@ import {
   metricsRecordOf,
   normalizeConvexMetric,
   utcMonthStart,
-} from "../src/convex/convexTelemetryModel";
-import { JIVE_OBSERVABILITY_DASHBOARD_KEY, JIVE_OBSERVABILITY_DASHBOARD_TAG, jiveObservabilityDashboardSpec } from "../src/convex/observabilityDashboardSpec";
-import { organization } from "../src/convex/organization";
-import schema from "../src/convex/schema";
-import * as workflows from "../src/convex/workflows";
+} from "../dist/convex/convexTelemetryModel";
+import { JIVE_OBSERVABILITY_DASHBOARD_KEY, JIVE_OBSERVABILITY_DASHBOARD_TAG, jiveObservabilityDashboardSpec } from "../dist/convex/observabilityDashboardSpec";
+import { organization } from "../dist/convex/organization";
+import schema from "../dist/convex/schema";
+import * as workflows from "../dist/convex/workflows";
 
 const collectAndEmit = makeFunctionReference<
   "action",

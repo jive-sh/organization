@@ -12,12 +12,12 @@ import { SESSION_SYNC_SECRET_VARIABLE } from "jive-abstract-organization/app/ind
 import { computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { compute } from "jive-resource-provider-compute";
 import manifest from "../package.json";
-import * as computeLauncher from "../src/convex/computeLauncher";
-import * as computeProof from "../src/convex/computeProof";
-import { platformOf } from "../src/convex/platform";
-import schema from "../src/convex/schema";
-import * as workers from "../src/convex/workers";
-import * as installation from "../src/convex/workflows";
+import * as computeLauncher from "../dist/convex/computeLauncher";
+import * as computeProof from "../dist/convex/computeProof";
+import { platformOf } from "../dist/convex/platform";
+import schema from "../dist/convex/schema";
+import * as workers from "../dist/convex/workers";
+import * as installation from "../dist/convex/workflows";
 import { NOTHING } from "./answers";
 
 /**
