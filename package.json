@@ -11,7 +11,7 @@
     "@jive-sh/workflow-platform": "6.1.0",
     "convex": "1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-organization": "0.88.1",
+    "jive-abstract-organization": "0.88.2",
     "jive-agentic-workflow-command-doc-maintenance": "0.6.0",
     "jive-agentic-workflow-comment-answering": "0.9.4",
     "jive-agentic-workflow-compute-check": "0.7.0",
