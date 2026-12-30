@@ -61,7 +61,7 @@ const register: ComponentRegistration<Platform> = (t, name) =>
 function rollback(target: typeof deployed | typeof previous) {
   const functions = workflowFunctions({
     workflowNames: [workflow],
-    workflows: [{ ...target, maybeReview: Option.none(), runnableSteps: {} }],
+    workflows: [{ ...target, maybeReview: Option.none(), runnableSteps: {}, eventMappers: {} }],
     workerModelResources,
     components: componentsGeneric(),
     connectors: { organization, installed: [] },
