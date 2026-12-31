@@ -32,7 +32,6 @@ import {
 import * as httpModule from "../dist/convex/http";
 import { organization, workerModelResources } from "../dist/convex/installed";
 import { dependencyUpdatesEventMapperConfig, workflows as installedWorkflows } from "../dist/convex/installedWorkflows";
-import { buildRenovateWorkerSpec, DEFAULT_AUTODISCOVER_FILTER, DEFAULT_LOG_LEVEL, RENOVATE_GIT_AUTHOR } from "../dist/convex/renovate";
 import schema from "../dist/convex/schema";
 import * as teamsModule from "../dist/convex/teams";
 import * as workersModule from "../dist/convex/workers";
@@ -203,7 +202,7 @@ const makePullRequestEvent = (overrides: { readonly author: string; readonly eve
   },
 });
 
-describe("dependencyUpdates event mapper, worker access, and Renovate author", () => {
+describe("dependencyUpdates event mapper and worker access", () => {
   test("wraps dependencyUpdates with org policy trusting clanker-jive[bot], renovate[bot], and renovate", () => {
     const workflow = Option.getOrThrow(Arr.findFirst(installedWorkflows, (one) => one.name === "dependencyUpdates"));
     const mapper = Option.getOrThrow(eventMapperOf(workflow, "task"));
@@ -234,20 +233,6 @@ describe("dependencyUpdates event mapper, worker access, and Renovate author", (
     expect(workflowsModule.deliverResourceEvent.isMutation).toBe(true);
     expect(workflowsModule.deliverResourceEvent.isInternal).toBe(true);
     expect("isPublic" in workflowsModule.deliverResourceEvent).toBe(false);
-  });
-
-  test("sets RENOVATE_GIT_AUTHOR to clanker-jive[bot]", () => {
-    expect(RENOVATE_GIT_AUTHOR).toBe("clanker-jive[bot] <317707563+clanker-jive[bot]@users.noreply.github.com>");
-    const spec = buildRenovateWorkerSpec({
-      name: "sweep-clanker1",
-      token: "ghs_test_token",
-      autodiscoverFilter: DEFAULT_AUTODISCOVER_FILTER,
-      logLevel: DEFAULT_LOG_LEVEL,
-      dryRun: false,
-    });
-    expect(Record.get(spec.environment, "RENOVATE_GIT_AUTHOR")).toEqual(
-      Option.some("clanker-jive[bot] <317707563+clanker-jive[bot]@users.noreply.github.com>"),
-    );
   });
 });
 

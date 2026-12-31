@@ -185,7 +185,6 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "connectors:signPasskey",
       "keys:initialize",
       "keys:signSshInternal",
-      "renovate:runSweep",
       "teams:syncResourceGrants",
       "teams:syncTeamResourceGrants",
     ]) {
