@@ -23,7 +23,7 @@ const refinement = platformOf("skillRefinement");
 export const access: WorkerAccessInput = {
   ...WORKER_ACCESS_DEFAULTS,
   maybeAuthorizeSession: Option.some(authorizeWorkerSession(teamAuth(organizationDefinition.policy))),
-  maybeWorkerWorkflows: Option.some({ work: ["skillRefinement", ...computeWorkflows], intake: ["skillRefinement"] }),
+  maybeWorkerWorkflows: Option.some({ work: ["skillRefinement", "dependencyUpdates", ...computeWorkflows], intake: ["skillRefinement"] }),
   maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
   organization,
   module: "workers",

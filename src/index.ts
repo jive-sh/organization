@@ -33,12 +33,20 @@ import { githubIdentity } from "jive-connector-github";
 import { jiraIdentity } from "jive-connector-jira";
 import { mapleIdentity } from "jive-connector-maple";
 import { npmIdentity } from "jive-connector-npm";
+import { backendHostWithDeployments } from "jive-resource-provider-backend-host";
 import { compute } from "jive-resource-provider-compute";
 import { gitHost } from "jive-resource-provider-git-host";
 import { observability } from "jive-resource-provider-observability";
 import { staticSiteHost } from "jive-resource-provider-static-site-host";
 import manifest from "../package.json";
 import { computeScope } from "./extensions/computeScope";
+export {
+  repositoryDeployGrants,
+  workflowResourceGrants,
+  type ConnectorGrantEntry,
+  type RepositoryDeployGrantSpec,
+  type WorkflowResourceGrantSpec,
+} from "./extensions/resourceGrants";
 
 export const github = connector({
   ...CONNECTOR_SPEC_DEFAULTS,
@@ -87,6 +95,7 @@ export const maple = connector({
   identity: mapleIdentity,
 });
 
+export const backendHostProvider = resourceProvider(backendHostWithDeployments);
 export const gitHostProvider = resourceProvider(gitHost);
 export const computeProvider = resourceProvider(compute);
 export const observabilityProvider = resourceProvider(observability);
@@ -105,6 +114,24 @@ export const abstractOrganizationRepo = gitHostProvider.resource(
 );
 
 export const coreRepositories = resourceGroup("core-repositories", [organizationRepo, abstractOrganizationRepo]);
+
+export const edgeRepo = gitHostProvider.resource(
+  "repository",
+  { connector: github, id: "jive-sh/edge" },
+  { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("edgeRepo") },
+);
+
+export const packageIndexRepo = gitHostProvider.resource(
+  "repository",
+  { connector: github, id: "jive-sh/package-index" },
+  { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("packageIndexRepo") },
+);
+
+export const jiveEdgeDeployment = backendHostProvider.resource(
+  "deployment",
+  { connector: cloudflare, id: "jive-edge" },
+  { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("jiveEdgeDeployment") },
+);
 
 export const computeCheckWorkers = computeProvider.resource(
   "worker",
@@ -199,14 +226,15 @@ export const organizationDefinition = createOrganization({
     commandDocMaintenanceHourly,
     dependencyUpdates,
   ],
-  resources: [coreRepositories, computeCheckWorkers, renovateWorkers, observabilityMetrics, docsSite],
+  resources: [coreRepositories, edgeRepo, packageIndexRepo, jiveEdgeDeployment, computeCheckWorkers, renovateWorkers, observabilityMetrics, docsSite],
   teams: [adminTeam, engineeringTeam, operatorsTeam],
   maybeWorkers: Option.some({
     ...ORGANIZATION_WORKERS_DEFAULTS,
-    workWorkflows: [skillRefinement.name, ...computeWorkflowNames],
+    workWorkflows: [skillRefinement.name, dependencyUpdates.name, ...computeWorkflowNames],
     intakeWorkflows: [skillRefinement.name],
     workerModelResources: {
       [skillRefinement.name]: ["writer1", "writer2", "writer3", "writer4", "jev"],
+      [dependencyUpdates.name]: ["migrator1", "migrator2"],
     },
     requirePackageVersionFor: [skillRefinement.name],
     maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
@@ -239,7 +267,7 @@ export const organizationDefinition = createOrganization({
     ...ORGANIZATION_EXTENSIONS_DEFAULTS,
     directory: "src/extensions",
     maybeExtraTablesModule: Option.some("./extraTables"),
-    overrideModules: ["installedWorkflows", "workflows", "workers", "computeLauncher", "dependencies"],
+    overrideModules: ["installedWorkflows", "workflows", "workers", "computeLauncher", "dependencies", "teams"],
   }),
 });
 

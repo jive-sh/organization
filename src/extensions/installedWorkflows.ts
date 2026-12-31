@@ -4,6 +4,11 @@ import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-c
 import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
 import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
 import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
+import {
+  DEFAULT_PULL_REQUEST_EVENT_MAPPER_CONFIG,
+  DEFAULT_REPOSITORY_POLICY,
+  withDependencyUpdatesEventMapper,
+} from "jive-agentic-workflow-dependency-updates";
 import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import manifest from "../../package.json";
@@ -21,6 +26,15 @@ function fromInstalledPackage<Definition extends Pick<Workflow.WorkflowDefinitio
     ),
   };
 }
+
+/** Organization policy for `dependencyUpdates` PR webhook intake: trusts `clanker-jive[bot]` alongside standard Renovate bot logins. */
+export const dependencyUpdatesEventMapperConfig = {
+  ...DEFAULT_PULL_REQUEST_EVENT_MAPPER_CONFIG,
+  policy: {
+    ...DEFAULT_REPOSITORY_POLICY,
+    allowedPrAuthors: ["clanker-jive[bot]", "renovate[bot]", "renovate"],
+  },
+} as const;
 
 /**
  * The definitions of the workflows `installed.ts` names, each from its package's `<package>/workflows`, which loads every
@@ -50,5 +64,8 @@ export const workflows = [
     "jive-agentic-workflow-command-doc-maintenance",
     "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance",
   ),
-  fromInstalledPackage(dependencyUpdates, "jive-agentic-workflow-dependency-updates", "https://github.com/jive-sh/jive-agentic-workflow-dependency-updates"),
+  withDependencyUpdatesEventMapper(
+    fromInstalledPackage(dependencyUpdates, "jive-agentic-workflow-dependency-updates", "https://github.com/jive-sh/jive-agentic-workflow-dependency-updates"),
+    dependencyUpdatesEventMapperConfig,
+  ),
 ];

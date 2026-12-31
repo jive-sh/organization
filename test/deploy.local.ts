@@ -57,6 +57,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "unboundResources",
       "resourceRequirements",
       "createTask",
+      "deliverResourceEvent",
       "moveToFront",
       "requeueTask",
       "setTaskFields",
@@ -182,6 +183,8 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "keys:initialize",
       "keys:signSshInternal",
       "renovate:runSweep",
+      "teams:syncResourceGrants",
+      "teams:syncTeamResourceGrants",
     ]) {
       await expect(newClient().action(makeFunctionReference<"action">(path), {})).rejects.toThrow("Could not find public function");
     }

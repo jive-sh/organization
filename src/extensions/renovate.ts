@@ -23,7 +23,7 @@ export const RENOVATE_POOL = "renovate";
 export const RENOVATE_IMAGE = "ghcr.io/renovatebot/renovate:45.57.0-full";
 /** 45 minutes (< 1-hour GitHub App installation token lifetime) so the droplet self-destructs before the token expires. */
 export const RENOVATE_TIMEOUT_SECONDS = 2700;
-export const RENOVATE_GIT_AUTHOR = "jive-sh[bot] <317707563+jive-sh[bot]@users.noreply.github.com>";
+export const RENOVATE_GIT_AUTHOR = "clanker-jive[bot] <317707563+clanker-jive[bot]@users.noreply.github.com>";
 export const DEFAULT_AUTODISCOVER_FILTER = "jive-sh/*";
 export const DEFAULT_LOG_LEVEL = "info";
 export const WORKER_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;

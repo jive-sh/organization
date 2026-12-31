@@ -95,7 +95,9 @@ describe("buildRenovateWorkerSpec & cron wiring (pure unit tests)", () => {
       },
     });
     expect(Option.fromUndefinedOr(spec.timeoutSeconds)).toEqual(Option.some(2700));
-    expect(Record.get(spec.environment, "RENOVATE_GIT_AUTHOR")).toEqual(Option.some("jive-sh[bot] <317707563+jive-sh[bot]@users.noreply.github.com>"));
+    expect(Record.get(spec.environment, "RENOVATE_GIT_AUTHOR")).toEqual(
+      Option.some("clanker-jive[bot] <317707563+clanker-jive[bot]@users.noreply.github.com>"),
+    );
     expect("RENOVATE_DRY_RUN" in spec.environment).toBe(false);
     for (const value of Object.values(spec.environment)) {
       expect(value.includes("\n") || value.includes("\r") || value.includes("\0")).toBe(false);
