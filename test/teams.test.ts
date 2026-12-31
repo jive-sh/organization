@@ -31,6 +31,7 @@ import {
   abstractOrganizationRepo,
   computeCheckWorkers,
   coreRepositories,
+  docsSite,
   observabilityMetrics,
   organizationDefinition,
   organizationRepo,
@@ -298,6 +299,7 @@ describe("jive-sh declarative organizationDefinition", () => {
     expect(computeCheckWorkers.id).toBe("jive-compute-test");
     expect(renovateWorkers.id).toBe("renovate");
     expect(observabilityMetrics.id).toBe("*");
+    expect(docsSite.id).toBe("jive-sh/docs");
     expect(Option.map(organizationDefinition.findTeam(ADMIN_TEAM), (team) => team.resourceGrants)).toEqual(
       Option.some([
         {
@@ -321,6 +323,17 @@ describe("jive-sh declarative organizationDefinition", () => {
           maybeImmutableId: Option.none(),
           maybeResourceName: Option.some("observabilityMetrics"),
           permissions: ["read"],
+        },
+        {
+          kind: "resource",
+          provider: "static-site-host",
+          resourceType: "site",
+          module: "sites",
+          connectorMount: "cloudflare",
+          instance: "jive-sh/docs",
+          maybeImmutableId: Option.none(),
+          maybeResourceName: Option.some("docsSite"),
+          permissions: ["administer", "preview", "publish"],
         },
       ]),
     );

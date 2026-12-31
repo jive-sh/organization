@@ -36,6 +36,7 @@ import { npmIdentity } from "jive-connector-npm";
 import { compute } from "jive-resource-provider-compute";
 import { gitHost } from "jive-resource-provider-git-host";
 import { observability } from "jive-resource-provider-observability";
+import { staticSiteHost } from "jive-resource-provider-static-site-host";
 import manifest from "../package.json";
 import { computeScope } from "./extensions/computeScope";
 
@@ -89,6 +90,7 @@ export const maple = connector({
 export const gitHostProvider = resourceProvider(gitHost);
 export const computeProvider = resourceProvider(compute);
 export const observabilityProvider = resourceProvider(observability);
+export const staticSiteHostProvider = resourceProvider(staticSiteHost);
 
 export const organizationRepo = gitHostProvider.resource(
   "repository",
@@ -122,14 +124,23 @@ export const observabilityMetrics = observabilityProvider.resource(
   { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("observabilityMetrics") },
 );
 
+export const docsSite = staticSiteHostProvider.resource(
+  "site",
+  { connector: cloudflare, id: "jive-sh/docs" },
+  { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("docsSite") },
+);
+
 export const adminTeam = defineTeam({
   ...TEAM_DEFAULTS,
   name: ADMIN_TEAM,
-  maybeDescription: Option.some("Full administrative access to the organization, Renovate compute workers, and Maple observability metrics."),
+  maybeDescription: Option.some(
+    "Full administrative access to the organization, Renovate compute workers, Maple observability metrics, and the Cloudflare Pages docs site.",
+  ),
   permissions: [
     orgPermissions.all,
     computeProvider.grant(renovateWorkers, ["run", "administer"]),
     observabilityProvider.permissions.metric.read(observabilityMetrics),
+    staticSiteHostProvider.grant(docsSite, ["preview", "publish", "administer"]),
   ],
 });
 
@@ -188,7 +199,7 @@ export const organizationDefinition = createOrganization({
     commandDocMaintenanceHourly,
     dependencyUpdates,
   ],
-  resources: [coreRepositories, computeCheckWorkers, renovateWorkers, observabilityMetrics],
+  resources: [coreRepositories, computeCheckWorkers, renovateWorkers, observabilityMetrics, docsSite],
   teams: [adminTeam, engineeringTeam, operatorsTeam],
   maybeWorkers: Option.some({
     ...ORGANIZATION_WORKERS_DEFAULTS,

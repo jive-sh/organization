@@ -94,7 +94,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
     run `jive-connector-convex` and `jive-connector-jira`, swapped in place while neither held a connection.
     `jive-connector-cloudflare` was swapped in the same way under the legacy mount `domainHostCloudflare`. Since 0.10.5
     it is mounted as `cloudflare`, the name its component declares and the one Add connector writes. The legacy mount
-    held no connection, and Convex keeps its unmounted tables. A Cloudflare sign-in also offers Workers and R2 buckets.
+    held no connection, and Convex keeps its unmounted tables. A Cloudflare sign-in also offers Workers, R2 buckets, and
+    Cloudflare Pages static sites (`static-site-host.site`, including isolated PR previews via `jive-connector-cloudflare`
+    0.6.0+).
     `maple` runs `jive-connector-maple`, signing in by Maple's CLI device grant on this server and exposing the
     `observability` provider (`metric`, `monitor`, `log`, and `dashboard` resource types) with sealed CLI API key and
     managed OTLP source credentials.
