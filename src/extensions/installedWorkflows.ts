@@ -42,7 +42,7 @@ export const dependencyUpdatesEventMapperConfig = {
  * `computeLauncher.ts`), never `convex.config.ts`, which installs the workflows' components by their names alone.
  * `workflows.ts` refuses definitions naming other workflows than `installed.ts` does. The compute check proves the
  * compute path: its step runs on a machine the platform starts. Comment answering answers the comments members leave on
- * the workflows' diagrams (`comments.ts`).
+ * the workflows' diagrams (the generated `comments.ts`).
  */
 export const workflows = [
   fromInstalledPackage(computeCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),

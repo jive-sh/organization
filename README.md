@@ -17,8 +17,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
     store, and keeps its machine warm for 120 seconds after each task.
   - `commentAnswering` from
     `jive-agentic-workflow-comment-answering`, which answers the comments members leave on the elements of its
-    workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
-    calls, `workers.ts` what the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
+    workflows' diagrams in the Jive app. `comments: true` has `jive-organization cicd build` generate `comments.ts`, which keeps
+    those comments (the generated `workflowComments.ts` exports what a member calls, and `workers.ts` re-exports what the
+    answering workflow's steps call), and makes each new comment, and each newly put 👍, a
     task of `commentAnswering` in the same transaction. Its steps run on no worker yet, so its tasks wait at Decide.
   - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.11.0) has three triggers. It accepts a
     feedback item a member's machine adds (`workers.ts`), a request to run an item again, and a 5-minute timer whose
