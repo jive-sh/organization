@@ -67,10 +67,29 @@ async function canManageConnectors(ctx: Pick<GenericQueryCtx<DataModel>, "db">, 
   });
 }
 
+/** Observed repositories and any stored npm account pin, checked independently of the multi-account picker. */
+async function observedRepositories(ctx: Pick<GenericQueryCtx<DataModel>, "db" | "runQuery">) {
+  const known = await repositoryAccounts.knownRepositories(ctx);
+  return Promise.all(
+    known.map(async (repo) => {
+      const maybePin = Option.fromNullOr(
+        await ctx.db
+          .query("repositoryConnectorAccounts")
+          .withIndex("by_repository_and_mount", (q) => q.eq("repositoryId", repo.id).eq("mount", mount))
+          .unique(),
+      );
+      return {
+        ...repo,
+        maybeConnectionId: Option.map(maybePin, ({ connection }) => publicPrefix + connection),
+      };
+    }),
+  );
+}
+
 async function candidates(ctx: GenericQueryCtx<DataModel>, connection: string): Promise<Row[]> {
   const accounts = await ctx.runQuery(npm.connection.forOrganization, { organization });
   if (!accounts.some((account) => account.connection === connection)) return [];
-  const observed = await repositoryAccounts.list(ctx, mount);
+  const observed = await observedRepositories(ctx);
   const privateTargets = (await ctx.db.query("npmTrustPrivateTargets").withIndex("by_creation_time").take(512)).map((stored): Target =>
     readPrivateTarget(stored),
   );
@@ -79,7 +98,7 @@ async function candidates(ctx: GenericQueryCtx<DataModel>, connection: string): 
     if (Option.exists(maybeLive, (live) => isRenamed(live, target))) return false;
     // A repository that uses no account yet takes the only one there is.
     return Option.match(
-      Option.flatMap(maybeLive, (live) => Option.fromNullOr(live.connectionId)),
+      Option.flatMap(maybeLive, (live) => live.maybeConnectionId),
       {
         onNone: () => accounts.length === 1,
         onSome: (connectionId) => connectionId === publicPrefix + connection,
@@ -131,14 +150,13 @@ export const syncApprovedGrants = internalMutation({
     const maybeOnly = Option.filter(Array.head(accounts), () => accounts.length === 1);
     if (Option.isNone(maybeOnly)) throw new Error("The migration requires one connected npm account.");
     const { connection } = maybeOnly.value;
-    const observed = await repositoryAccounts.list(ctx, mount);
+    const observed = await observedRepositories(ctx);
     const targets = [...audited, ...privateTargets];
     if (
       targets.some((target) =>
         Option.exists(
           Array.findFirst(observed, ({ id }) => id === target.repositoryId),
-          (live) =>
-            isRenamed(live, target) || Option.exists(Option.fromNullOr(live.connectionId), (connectionId) => connectionId !== publicPrefix + connection),
+          (live) => isRenamed(live, target) || Option.exists(live.maybeConnectionId, (connectionId) => connectionId !== publicPrefix + connection),
         ),
       )
     )
