@@ -4,7 +4,16 @@ import { actionGeneric, defineSchema, makeFunctionReference, mutationGeneric, qu
 import { v } from "convex/values";
 import { Array as Arr, Option, Schema } from "effect";
 import { ADMIN_TEAM } from "jive-abstract-organization/app/index.js";
-import { dashboardChanges, dashboardSpec, metricBatchItem, type DashboardResource, type MetricBatchItem } from "jive-resource-provider-observability";
+import {
+  dashboardChanges,
+  dashboardSpec,
+  metricBatchItem,
+  monitorChanges,
+  monitorSpec,
+  type DashboardResource,
+  type MetricBatchItem,
+  type MonitorResource,
+} from "jive-resource-provider-observability";
 import * as connectors from "../dist/convex/connectors";
 import * as convexTelemetry from "../dist/convex/convexTelemetry";
 import {
@@ -15,6 +24,7 @@ import {
   normalizeConvexMetric,
   utcMonthStart,
 } from "../dist/convex/convexTelemetryModel";
+import crons from "../dist/convex/crons";
 import {
   CICD_DASHBOARD_NAMESPACE,
   CICD_PIPELINE_DASHBOARD_KEY,
@@ -27,9 +37,17 @@ import {
   jiveObservabilityDashboardSpec,
   managedObservabilityDashboards,
 } from "../dist/convex/observabilityDashboardSpec";
+import {
+  CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY,
+  cicdDefaultBranchFailuresMonitorSpec,
+  CONVEX_SCRAPE_FAILING_MONITOR_KEY,
+  convexScrapeFailingMonitorSpec,
+  hashMonitorSpec,
+  managedObservabilityMonitors,
+} from "../dist/convex/observabilityMonitorSpec";
 import schema from "../dist/convex/schema";
 import * as workflows from "../dist/convex/workflows";
-import { observabilityDashboards, organizationDefinition } from "../src/index";
+import { observabilityDashboards, observabilityMonitors, organizationDefinition } from "../src/index";
 
 const collectAndEmit = makeFunctionReference<
   "action",
@@ -81,6 +99,33 @@ const syncDashboards = makeFunctionReference<
   | { readonly status: "skipped"; readonly reason: string }
   | { readonly status: "failedOpen"; readonly reason: string }
 >("convexTelemetry:syncDashboards");
+
+const syncMonitors = makeFunctionReference<
+  "action",
+  Record<string, never>,
+  | {
+      readonly status: "reconciled";
+      readonly monitors: ReadonlyArray<
+        | {
+            readonly key: string;
+            readonly namespace: string;
+            readonly status: "synced";
+            readonly action: "created" | "updated" | "unchanged";
+            readonly monitorId: string;
+            readonly immutableId: string;
+            readonly url: unknown;
+          }
+        | {
+            readonly key: string;
+            readonly namespace: string;
+            readonly status: "failedOpen";
+            readonly reason: string;
+          }
+      >;
+    }
+  | { readonly status: "skipped"; readonly reason: string }
+  | { readonly status: "failedOpen"; readonly reason: string }
+>("convexTelemetry:syncMonitors");
 
 describe("convexTelemetryModel (pure metric mapping & delta calculation)", () => {
   test("maps all required Convex usage metrics and fallback camelCase keys to canonical stems and units", () => {
@@ -273,6 +318,70 @@ describe("convexTelemetryModel (pure metric mapping & delta calculation)", () =>
     expect(Option.isNone(maybeEngineeringDashboardGrant)).toBe(true);
   });
 
+  test("declares observabilityMonitors in src/index.ts with admin read+write, operators read, and hourly cron", () => {
+    expect(observabilityMonitors.id).toBe("*");
+    const maybeAdminMonitorGrant = Option.flatMap(organizationDefinition.findTeam(ADMIN_TEAM), (team) =>
+      Arr.findFirst(team.resourceGrants, (grant) => grant.provider === "observability" && grant.resourceType === "monitor"),
+    );
+    expect(Option.map(maybeAdminMonitorGrant, ({ instance, permissions }) => ({ instance, permissions }))).toEqual(
+      Option.some({ instance: "*", permissions: ["read", "write"] }),
+    );
+    const maybeOperatorsMonitorGrant = Option.flatMap(organizationDefinition.findTeam("operators"), (team) =>
+      Arr.findFirst(team.resourceGrants, (grant) => grant.provider === "observability" && grant.resourceType === "monitor"),
+    );
+    expect(Option.map(maybeOperatorsMonitorGrant, ({ instance, permissions }) => ({ instance, permissions }))).toEqual(
+      Option.some({ instance: "*", permissions: ["read"] }),
+    );
+    const maybeEngineeringMonitorGrant = Option.flatMap(organizationDefinition.findTeam("engineering"), (team) =>
+      Arr.findFirst(team.resourceGrants, (grant) => grant.provider === "observability" && grant.resourceType === "monitor"),
+    );
+    expect(Option.isNone(maybeEngineeringMonitorGrant)).toBe(true);
+    expect(Object.keys(crons.crons)).toContain("reconcile maple observability monitors");
+  });
+
+  test("defines valid declarative Maple monitor specs for Convex scrape health and CI/CD default-branch failures", async () => {
+    const managed = managedObservabilityMonitors("jive-sh");
+    expect(managed.map(({ key, spec }) => ({ key, namespace: spec.namespace, name: spec.name }))).toEqual([
+      { key: CONVEX_SCRAPE_FAILING_MONITOR_KEY, namespace: "jive-sh", name: "Convex Usage Scrape Failing" },
+      { key: CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY, namespace: "cicd", name: "CI/CD Default-Branch Step Failures" },
+    ]);
+
+    const scrapeSpec = convexScrapeFailingMonitorSpec("jive-sh");
+    expect(scrapeSpec.query).toEqual({
+      kind: "metric",
+      metric: "jive.convex.scrape.deployments_total",
+      aggregation: "max",
+      filter: { status: "error" },
+    });
+    expect(scrapeSpec.operator).toBe("gt");
+    expect(scrapeSpec.threshold).toBe(0);
+    expect(scrapeSpec.windowSeconds % 60).toBe(0);
+    expect(scrapeSpec.windowSeconds).toBeGreaterThanOrEqual(60);
+    expect(scrapeSpec.windowSeconds).toBeLessThanOrEqual(86400);
+    expect(Option.fromUndefinedOr(scrapeSpec.severity)).toEqual(Option.some("critical"));
+    expect(Option.fromUndefinedOr(scrapeSpec.enabled)).toEqual(Option.some(true));
+
+    const cicdSpec = cicdDefaultBranchFailuresMonitorSpec();
+    expect(cicdSpec.query).toEqual({
+      kind: "metric",
+      metric: "ci.step.runs",
+      aggregation: "sum",
+      filter: { ref_category: "default_branch", outcome: "failure" },
+    });
+    expect(cicdSpec.operator).toBe("gt");
+    expect(cicdSpec.threshold).toBe(0);
+    expect(cicdSpec.windowSeconds % 60).toBe(0);
+    expect(cicdSpec.windowSeconds).toBeGreaterThanOrEqual(60);
+    expect(cicdSpec.windowSeconds).toBeLessThanOrEqual(86400);
+    expect(Option.fromUndefinedOr(cicdSpec.severity)).toEqual(Option.some("warning"));
+    expect(Option.fromUndefinedOr(cicdSpec.enabled)).toEqual(Option.some(true));
+
+    const hashA = await hashMonitorSpec(scrapeSpec);
+    const hashB = await hashMonitorSpec(convexScrapeFailingMonitorSpec("jive-sh"));
+    expect(hashA).toBe(hashB);
+    expect(hashA).toMatch(/^[0-9a-f]{64}$/);
+  });
+
   test("CI/CD and Jive Observability specs share single-source-of-truth PromQL queries verified for Maple", async () => {
     const cicdSpec = cicdPipelineDashboardSpec();
     const overviewSpec = jiveObservabilityDashboardSpec("jive-sh");
@@ -347,6 +456,42 @@ describe("convexTelemetryModel (pure metric mapping & delta calculation)", () =>
     const hashB = await hashDashboardSpec(cicdPipelineDashboardSpec());
     expect(hashA).toBe(hashB);
     expect(hashA).toMatch(/^[0-9a-f]{64}$/);
+
+    // Workflow Step Timings variables and widgets use live-verified service_name="workflows", canonical units, and no hbar ratios.
+    const overviewVars = Option.getOrElse(Option.fromUndefinedOr(overviewSpec.variables), () => []);
+    const declaredOverviewVars = new Set(overviewVars.map((variable) => variable.name));
+    const workflowVars = overviewVars.filter((variable) => variable.name === "workflow" || variable.name === "step_id");
+    expect(workflowVars).toHaveLength(2);
+    for (const variable of workflowVars) {
+      expect(variable.type).toBe("promql");
+      if (variable.type === "promql") {
+        const match = Option.getOrElse(Option.fromUndefinedOr(variable.match), () => "");
+        expect(match).toContain('service_name="workflows"');
+        expect(match).not.toContain('job=~"workflows');
+      }
+    }
+
+    const overviewWorkflowWidgets = overviewSpec.widgets.filter((widget) => Option.contains(Option.fromUndefinedOr(widget.sectionId), "sec-workflow"));
+    expect(overviewWorkflowWidgets).toHaveLength(4);
+    for (const widget of overviewWorkflowWidgets) {
+      expect(widget.query.kind).toBe("promql");
+      expect(allowedUnits.has(Option.getOrElse(Option.fromUndefinedOr(widget.unit), () => ""))).toBe(true);
+      expect(Option.getOrElse(Option.fromUndefinedOr(widget.unit), () => "")).toBe("duration_ms");
+      if (widget.query.kind === "promql") {
+        const expr = widget.query.query;
+        expect(expr).toContain('service_name="workflows"');
+        expect(expr).not.toContain('job=~"workflows');
+        expect(expr).not.toContain("histogram_quantile");
+        expect(expr).not.toContain("[5m]");
+        if (expr.includes("/")) {
+          expect(widget.panelType).not.toBe("hbar");
+        }
+        for (const match of expr.matchAll(/\$([a-z][a-z0-9_]*)/g)) {
+          const name = Option.getOrThrow(Option.fromUndefinedOr(match[1]));
+          expect(declaredOverviewVars.has(name)).toBe(true);
+        }
+      }
+    }
   });
 });
 
@@ -361,8 +506,15 @@ interface RecordedAllowCall {
   readonly grants: ReadonlyArray<RecordedGrant>;
 }
 
+interface FakeConvexConnection {
+  readonly connection: string;
+  readonly answer: unknown;
+  readonly throws: boolean;
+}
+
 interface FakeState {
   convexConnected: boolean;
+  maybeConvexConnections: Option.Option<ReadonlyArray<FakeConvexConnection>>;
   mapleConnected: boolean;
   teamUsageAnswer: unknown;
   mapleIngestFails: boolean;
@@ -371,11 +523,16 @@ interface FakeState {
   mapleDashboardsDisabled: boolean;
   mapleDashboardsVersionConflictOnce: boolean;
   mapleDashboardsThrows: boolean;
+  mapleMonitorsError: boolean;
+  mapleMonitorsDisabled: boolean;
+  mapleMonitorsThrows: boolean;
   ingestedBatches: Array<ReadonlyArray<MetricBatchItem>>;
   dashboards: Array<DashboardResource>;
+  monitors: Array<MonitorResource>;
   allowCalls: Array<RecordedAllowCall>;
   activeGrants: Map<string, ReadonlyArray<RecordedGrant>>;
   nextDashId: number;
+  nextMonitorId: number;
 }
 
 const hasExactGrant = (state: FakeState, holder: string, expected: RecordedGrant): boolean =>
@@ -391,10 +548,15 @@ const assertNoStandingGrants = (state: FakeState) => {
     grants.some((grant) => grant.resourceType === "dashboard" && grant.instance === "*" && grant.permission === "write"),
   );
   expect(hasWildcardDashboardWrite).toBe(false);
+  const hasWildcardMonitorWrite = state.allowCalls.some(({ grants }) =>
+    grants.some((grant) => grant.resourceType === "monitor" && grant.instance === "*" && grant.permission === "write"),
+  );
+  expect(hasWildcardMonitorWrite).toBe(false);
 };
 
 const encodeNullableDesc = Schema.encodeSync(Schema.Struct({ description: Schema.OptionFromNullOr(Schema.String) }));
 const encodeNullableRefresh = Schema.encodeSync(Schema.Struct({ refreshIntervalSeconds: Schema.OptionFromNullOr(Schema.Number) }));
+const encodeNullableMutedUntil = Schema.encodeSync(Schema.Struct({ mutedUntil: Schema.OptionFromNullOr(Schema.Number) }));
 
 function buildFixture(state: FakeState) {
   const t = convexTest(schema, {
@@ -407,13 +569,25 @@ function buildFixture(state: FakeState) {
     "./convex/connection.ts": async () => ({
       forOrganization: queryGeneric({
         args: { organization: v.string() },
-        handler: () => (state.convexConnected ? [{ connection: "conn-convex-1" }] : []),
+        handler: () =>
+          Option.match(state.maybeConvexConnections, {
+            onSome: (connections) => connections.map(({ connection }) => ({ connection })),
+            onNone: () => (state.convexConnected ? [{ connection: "conn-convex-1" }] : []),
+          }),
       }),
     }),
     "./convex/usage.ts": async () => ({
       teamUsage: actionGeneric({
         args: { connection: v.string(), organization: v.string() },
-        handler: async () => state.teamUsageAnswer,
+        handler: async (_, args) => {
+          if (Option.isSome(state.maybeConvexConnections)) {
+            const maybeFound = Arr.findFirst(state.maybeConvexConnections.value, (entry) => entry.connection === args.connection);
+            if (Option.isNone(maybeFound)) return { status: "refused", reason: "unknown connection" };
+            if (maybeFound.value.throws) throw new Error(`connection ${args.connection} timed out`);
+            return maybeFound.value.answer;
+          }
+          return state.teamUsageAnswer;
+        },
       }),
     }),
   });
@@ -526,6 +700,81 @@ function buildFixture(state: FakeState) {
         },
       }),
     }),
+    "./maple/monitors.ts": async () => ({
+      list: actionGeneric({
+        args: { connection: v.string(), caller: v.object({ holder: v.string(), organization: v.string() }), parent: v.object({ namespace: v.string() }) },
+        handler: async (_, args) => {
+          if (!hasExactGrant(state, args.caller.holder, { resourceType: "monitor", instance: "*", permission: "read" })) {
+            return { status: "refused", reason: "missing monitor list read grant" };
+          }
+          if (state.mapleMonitorsThrows) throw new Error("monitor list timeout");
+          if (state.mapleMonitorsDisabled) return { status: "refused", reason: "Monitors isn't enabled on this connection" };
+          if (state.mapleMonitorsError) return { status: "refused", reason: "Maple answered HTTP 503" };
+          return {
+            status: "listed",
+            resources: state.monitors.filter((monitor) => monitor.namespace === args.parent.namespace),
+          };
+        },
+      }),
+      create: actionGeneric({
+        args: { connection: v.string(), caller: v.object({ holder: v.string(), organization: v.string() }), spec: monitorSpec },
+        handler: async (_, args) => {
+          if (!hasExactGrant(state, args.caller.holder, { resourceType: "monitor", instance: args.spec.namespace, permission: "write" })) {
+            return { status: "refused", reason: "missing monitor create write grant" };
+          }
+          if (state.mapleMonitorsThrows) throw new Error("monitor create timeout");
+          if (state.mapleMonitorsDisabled) return { status: "refused", reason: "Monitors isn't enabled on this connection" };
+          if (state.mapleMonitorsError) return { status: "refused", reason: "Maple answered HTTP 503" };
+          state.nextMonitorId += 1;
+          const immutableId = `rule_${state.nextMonitorId}`;
+          const resource: MonitorResource = {
+            id: `${args.spec.namespace}/${immutableId}`,
+            immutableId,
+            namespace: args.spec.namespace,
+            name: args.spec.name,
+            query: args.spec.query,
+            message: args.spec.message,
+            threshold: args.spec.threshold,
+            operator: args.spec.operator,
+            windowSeconds: args.spec.windowSeconds,
+            severity: Option.getOrElse(Option.fromUndefinedOr(args.spec.severity), () => "warning" as const),
+            enabled: Option.getOrElse(Option.fromUndefinedOr(args.spec.enabled), () => true),
+            state: "noData",
+            ...encodeNullableMutedUntil({ mutedUntil: Option.none() }),
+            url: `https://app.maple.dev/alerts/rules/${immutableId}`,
+          };
+          state.monitors.push(resource);
+          return { status: "ready", resource };
+        },
+      }),
+      update: actionGeneric({
+        args: { connection: v.string(), caller: v.object({ holder: v.string(), organization: v.string() }), id: v.string(), changes: monitorChanges },
+        handler: async (_, args) => {
+          if (!hasExactGrant(state, args.caller.holder, { resourceType: "monitor", instance: args.id, permission: "write" })) {
+            return { status: "refused", reason: "missing monitor update write grant" };
+          }
+          if (state.mapleMonitorsThrows) throw new Error("monitor update timeout");
+          if (state.mapleMonitorsDisabled) return { status: "refused", reason: "Monitors isn't enabled on this connection" };
+          if (state.mapleMonitorsError) return { status: "refused", reason: "Maple answered HTTP 503" };
+          const index = state.monitors.findIndex((monitor) => monitor.id === args.id);
+          if (index === -1) return { status: "missing" };
+          const current = Option.getOrThrow(Arr.get(state.monitors, index));
+          const updated: MonitorResource = {
+            ...current,
+            name: Option.getOrElse(Option.fromUndefinedOr(args.changes.name), () => current.name),
+            query: Option.getOrElse(Option.fromUndefinedOr(args.changes.query), () => current.query),
+            message: Option.getOrElse(Option.fromUndefinedOr(args.changes.message), () => current.message),
+            threshold: Option.getOrElse(Option.fromUndefinedOr(args.changes.threshold), () => current.threshold),
+            operator: Option.getOrElse(Option.fromUndefinedOr(args.changes.operator), () => current.operator),
+            windowSeconds: Option.getOrElse(Option.fromUndefinedOr(args.changes.windowSeconds), () => current.windowSeconds),
+            severity: Option.getOrElse(Option.fromUndefinedOr(args.changes.severity), () => current.severity),
+            enabled: Option.getOrElse(Option.fromUndefinedOr(args.changes.enabled), () => current.enabled),
+          };
+          state.monitors[index] = updated;
+          return { status: "ready", resource: updated };
+        },
+      }),
+    }),
   });
 
   return t;
@@ -537,6 +786,7 @@ describe("convexTelemetry component actions (emit, delta persistence, fail-open,
   beforeEach(() => {
     state = {
       convexConnected: true,
+      maybeConvexConnections: Option.none(),
       mapleConnected: true,
       teamUsageAnswer: {
         status: "measured",
@@ -574,11 +824,16 @@ describe("convexTelemetry component actions (emit, delta persistence, fail-open,
       mapleDashboardsDisabled: false,
       mapleDashboardsVersionConflictOnce: false,
       mapleDashboardsThrows: false,
+      mapleMonitorsError: false,
+      mapleMonitorsDisabled: false,
+      mapleMonitorsThrows: false,
       ingestedBatches: [],
       dashboards: [],
+      monitors: [],
       allowCalls: [],
       activeGrants: new Map(),
       nextDashId: 0,
+      nextMonitorId: 0,
     };
   });
 
@@ -928,6 +1183,428 @@ describe("convexTelemetry component actions (emit, delta persistence, fail-open,
       reason: "No active Maple connection for this organization.",
     });
     expect(await t.action(syncDashboards, {})).toEqual({
+      status: "skipped",
+      reason: "No active Maple connection for this organization.",
+    });
+  });
+
+  test("scrapes deployment-key connections (without team), prefers team-wide readings on overlap, and fails open per connection", async () => {
+    const t = buildFixture(state);
+    const t0 = Date.UTC(2026, 11, 28, 12, 0, 0);
+
+    // 1. Single deployment-key connection omitting `team`.
+    state.maybeConvexConnections = Option.some([
+      {
+        connection: "conn-deploy-key-1",
+        throws: false,
+        answer: {
+          status: "measured",
+          sampledAt: t0,
+          deployments: [
+            {
+              deployment: "fiery-rat-314",
+              project: "jive-sh-deploy-key",
+              organization: "jive-sh",
+              environment: "prod",
+              deploymentUrl: "https://fiery-rat-314.convex.cloud",
+              usage: {
+                status: "measured",
+                seedStatus: "complete",
+                metrics: [{ metric: "databaseIoGb", unit: "GB", currentMonth: 50 }],
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    const singleKeyRun = await t.action(collectAndEmit, {});
+    expect(singleKeyRun).toEqual({
+      status: "emitted",
+      deploymentsMeasured: 1,
+      deploymentsUnavailable: 0,
+      samplesAccepted: 3,
+    });
+    const singleKeyBatch = Option.getOrThrow(Arr.last(state.ingestedBatches));
+    const singleKeyDb = Option.getOrThrow(Arr.findFirst(singleKeyBatch, (item) => item.name === "jive.convex.database_io_gb.monthly_total"));
+    expect(Option.getOrThrow(Arr.head(singleKeyDb.samples)).value).toBe(50);
+
+    // 2. Both deployment-key (listed FIRST) and team-wide (listed SECOND) active simultaneously:
+    // overlapping deployment `fiery-rat-314` is deduplicated and prefers the team-wide reading.
+    const t1 = t0 + 15 * 60 * 1000;
+    state.maybeConvexConnections = Option.some([
+      {
+        connection: "conn-deploy-key-1",
+        throws: false,
+        answer: {
+          status: "measured",
+          sampledAt: t1,
+          deployments: [
+            {
+              deployment: "fiery-rat-314",
+              project: "deploy-key-fallback-project",
+              organization: "jive-sh",
+              environment: "prod",
+              deploymentUrl: "https://fiery-rat-314.convex.cloud",
+              usage: {
+                status: "measured",
+                seedStatus: "complete",
+                metrics: [{ metric: "databaseIoGb", unit: "GB", currentMonth: 51 }],
+              },
+            },
+          ],
+        },
+      },
+      {
+        connection: "conn-team-1",
+        throws: false,
+        answer: {
+          status: "measured",
+          team: 551884,
+          sampledAt: t1,
+          deployments: [
+            {
+              deployment: "fiery-rat-314",
+              project: "jive-sh",
+              organization: "jive-sh",
+              environment: "prod",
+              deploymentUrl: "https://fiery-rat-314.convex.cloud",
+              usage: {
+                status: "measured",
+                seedStatus: "complete",
+                metrics: [{ metric: "databaseIoGb", unit: "GB", currentMonth: 52 }],
+              },
+            },
+            {
+              deployment: "calm-otter-777",
+              project: "jive-server",
+              organization: "jive-server",
+              environment: "prod",
+              deploymentUrl: "https://calm-otter-777.convex.cloud",
+              usage: {
+                status: "measured",
+                seedStatus: "complete",
+                metrics: [{ metric: "databaseIoGb", unit: "GB", currentMonth: 12 }],
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    const dualRun = await t.action(collectAndEmit, {});
+    expect(dualRun).toEqual({
+      status: "emitted",
+      deploymentsMeasured: 2,
+      deploymentsUnavailable: 0,
+      samplesAccepted: 6,
+    });
+    const dualBatch = Option.getOrThrow(Arr.last(state.ingestedBatches));
+    const monthlyDbItems = dualBatch.filter((item) => item.name === "jive.convex.database_io_gb.monthly_total");
+    expect(monthlyDbItems).toHaveLength(2);
+    const fierySample = Option.getOrThrow(
+      Arr.findFirst(
+        monthlyDbItems.flatMap((item) => item.samples),
+        (sample) =>
+          Option.exists(Option.fromUndefinedOr(sample.attributes), (attrs) => Option.contains(Option.fromUndefinedOr(attrs["deployment"]), "fiery-rat-314")),
+      ),
+    );
+    expect(fierySample.value).toBe(52);
+    expect(Option.flatMap(Option.fromUndefinedOr(fierySample.attributes), (attrs) => Option.fromUndefinedOr(attrs["project"]))).toEqual(Option.some("jive-sh"));
+
+    // 3. One broken connection alongside one healthy connection fails open per connection and records error count.
+    const t2 = t1 + 15 * 60 * 1000;
+    state.maybeConvexConnections = Option.some([
+      {
+        connection: "conn-broken-1",
+        throws: false,
+        answer: { status: "refused", reason: "Convex no longer accepts this sign-in" },
+      },
+      {
+        connection: "conn-team-1",
+        throws: false,
+        answer: {
+          status: "measured",
+          team: 551884,
+          sampledAt: t2,
+          deployments: [
+            {
+              deployment: "calm-otter-777",
+              project: "jive-server",
+              organization: "jive-server",
+              environment: "prod",
+              deploymentUrl: "https://calm-otter-777.convex.cloud",
+              usage: {
+                status: "measured",
+                seedStatus: "complete",
+                metrics: [{ metric: "databaseIoGb", unit: "GB", currentMonth: 13 }],
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    const partialRun = await t.action(collectAndEmit, {});
+    expect(partialRun).toEqual({
+      status: "emitted",
+      deploymentsMeasured: 1,
+      deploymentsUnavailable: 1,
+      samplesAccepted: 5,
+    });
+    const partialBatch = Option.getOrThrow(Arr.last(state.ingestedBatches));
+    const healthItem = Option.getOrThrow(Arr.findFirst(partialBatch, (item) => item.name === "jive.convex.scrape.deployments_total"));
+    const errorSample = Option.getOrThrow(
+      Arr.findFirst(healthItem.samples, (sample) =>
+        Option.exists(Option.fromUndefinedOr(sample.attributes), (attrs) => Option.contains(Option.fromUndefinedOr(attrs["status"]), "error")),
+      ),
+    );
+    expect(errorSample.value).toBe(1);
+    assertNoStandingGrants(state);
+  });
+
+  test("reconciles declarative Maple monitors by specHash, skips no-ops, updates on drift, recreates on 404, and revokes grants in finally", async () => {
+    const t = buildFixture(state);
+
+    // 1. First reconciliation creates both monitors in their own namespaces (`jive-sh` and `cicd`).
+    const first = await t.action(syncMonitors, {});
+    expect(first).toEqual({
+      status: "reconciled",
+      monitors: [
+        {
+          key: CONVEX_SCRAPE_FAILING_MONITOR_KEY,
+          namespace: "jive-sh",
+          status: "synced",
+          action: "created",
+          monitorId: "jive-sh/rule_1",
+          immutableId: "rule_1",
+          url: "https://app.maple.dev/alerts/rules/rule_1",
+        },
+        {
+          key: CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY,
+          namespace: "cicd",
+          status: "synced",
+          action: "created",
+          monitorId: "cicd/rule_2",
+          immutableId: "rule_2",
+          url: "https://app.maple.dev/alerts/rules/rule_2",
+        },
+      ],
+    });
+    expect(state.monitors).toHaveLength(2);
+    expect(state.allowCalls.map(({ grants }) => grants)).toEqual([
+      [{ resourceType: "monitor", instance: "*", permission: "read" }],
+      [],
+      [{ resourceType: "monitor", instance: "jive-sh", permission: "write" }],
+      [],
+      [{ resourceType: "monitor", instance: "*", permission: "read" }],
+      [],
+      [{ resourceType: "monitor", instance: "cicd", permission: "write" }],
+      [],
+    ]);
+    assertNoStandingGrants(state);
+
+    // 2. Second reconciliation with identical specs skips all Maple API calls.
+    state.allowCalls.length = 0;
+    const second = await t.action(syncMonitors, {});
+    expect(second).toEqual({
+      status: "reconciled",
+      monitors: [
+        {
+          key: CONVEX_SCRAPE_FAILING_MONITOR_KEY,
+          namespace: "jive-sh",
+          status: "synced",
+          action: "unchanged",
+          monitorId: "jive-sh/rule_1",
+          immutableId: "rule_1",
+          url: "https://app.maple.dev/alerts/rules/rule_1",
+        },
+        {
+          key: CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY,
+          namespace: "cicd",
+          status: "synced",
+          action: "unchanged",
+          monitorId: "cicd/rule_2",
+          immutableId: "rule_2",
+          url: "https://app.maple.dev/alerts/rules/rule_2",
+        },
+      ],
+    });
+    expect(state.allowCalls).toEqual([]);
+
+    // 3. Stale specHash on one monitor updates strictly that monitor in place with zero wildcard grants.
+    await t.run(async (ctx) => {
+      const maybeRow = Option.fromNullOr(
+        await ctx.db
+          .query("observabilityMonitors")
+          .withIndex("by_key", (q) => q.eq("key", CONVEX_SCRAPE_FAILING_MONITOR_KEY))
+          .unique(),
+      );
+      if (Option.isSome(maybeRow)) await ctx.db.patch(maybeRow.value._id, { specHash: "stale-monitor-hash" });
+    });
+    state.allowCalls.length = 0;
+    const third = await t.action(syncMonitors, {});
+    expect(third).toEqual({
+      status: "reconciled",
+      monitors: [
+        {
+          key: CONVEX_SCRAPE_FAILING_MONITOR_KEY,
+          namespace: "jive-sh",
+          status: "synced",
+          action: "updated",
+          monitorId: "jive-sh/rule_1",
+          immutableId: "rule_1",
+          url: "https://app.maple.dev/alerts/rules/rule_1",
+        },
+        {
+          key: CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY,
+          namespace: "cicd",
+          status: "synced",
+          action: "unchanged",
+          monitorId: "cicd/rule_2",
+          immutableId: "rule_2",
+          url: "https://app.maple.dev/alerts/rules/rule_2",
+        },
+      ],
+    });
+    expect(state.allowCalls.map(({ grants }) => grants)).toEqual([[{ resourceType: "monitor", instance: "jive-sh/rule_1", permission: "write" }], []]);
+    assertNoStandingGrants(state);
+
+    // 4. Out-of-band deletion in Maple (404 / missing on update) re-creates cleanly.
+    state.monitors = state.monitors.filter((monitor) => monitor.id !== "jive-sh/rule_1");
+    await t.run(async (ctx) => {
+      const maybeRow = Option.fromNullOr(
+        await ctx.db
+          .query("observabilityMonitors")
+          .withIndex("by_key", (q) => q.eq("key", CONVEX_SCRAPE_FAILING_MONITOR_KEY))
+          .unique(),
+      );
+      if (Option.isSome(maybeRow)) await ctx.db.patch(maybeRow.value._id, { specHash: "deleted-in-maple-hash" });
+    });
+    state.allowCalls.length = 0;
+    const recreated = await t.action(syncMonitors, {});
+    expect(recreated).toEqual({
+      status: "reconciled",
+      monitors: [
+        {
+          key: CONVEX_SCRAPE_FAILING_MONITOR_KEY,
+          namespace: "jive-sh",
+          status: "synced",
+          action: "created",
+          monitorId: "jive-sh/rule_3",
+          immutableId: "rule_3",
+          url: "https://app.maple.dev/alerts/rules/rule_3",
+        },
+        {
+          key: CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY,
+          namespace: "cicd",
+          status: "synced",
+          action: "unchanged",
+          monitorId: "cicd/rule_2",
+          immutableId: "rule_2",
+          url: "https://app.maple.dev/alerts/rules/rule_2",
+        },
+      ],
+    });
+    expect(state.monitors).toHaveLength(2);
+    assertNoStandingGrants(state);
+
+    // 5. Local DB row wiped rediscovers existing monitor by name and updates instead of duplicating.
+    await t.run(async (ctx) => {
+      const maybeRow = Option.fromNullOr(
+        await ctx.db
+          .query("observabilityMonitors")
+          .withIndex("by_key", (q) => q.eq("key", CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY))
+          .unique(),
+      );
+      if (Option.isSome(maybeRow)) await ctx.db.delete(maybeRow.value._id);
+    });
+    state.allowCalls.length = 0;
+    const rediscovered = await t.action(syncMonitors, {});
+    expect(rediscovered).toEqual({
+      status: "reconciled",
+      monitors: [
+        {
+          key: CONVEX_SCRAPE_FAILING_MONITOR_KEY,
+          namespace: "jive-sh",
+          status: "synced",
+          action: "unchanged",
+          monitorId: "jive-sh/rule_3",
+          immutableId: "rule_3",
+          url: "https://app.maple.dev/alerts/rules/rule_3",
+        },
+        {
+          key: CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY,
+          namespace: "cicd",
+          status: "synced",
+          action: "updated",
+          monitorId: "cicd/rule_2",
+          immutableId: "rule_2",
+          url: "https://app.maple.dev/alerts/rules/rule_2",
+        },
+      ],
+    });
+    expect(state.monitors).toHaveLength(2);
+    assertNoStandingGrants(state);
+
+    // 6. Disabled monitors / throw fail open and always revoke ephemeral grants in finally.
+    await t.run(async (ctx) => {
+      for (const key of [CONVEX_SCRAPE_FAILING_MONITOR_KEY, CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY]) {
+        const maybeRow = Option.fromNullOr(
+          await ctx.db
+            .query("observabilityMonitors")
+            .withIndex("by_key", (q) => q.eq("key", key))
+            .unique(),
+        );
+        if (Option.isSome(maybeRow)) await ctx.db.delete(maybeRow.value._id);
+      }
+    });
+    state.allowCalls.length = 0;
+    state.mapleMonitorsDisabled = true;
+    const disabled = await t.action(syncMonitors, {});
+    expect(disabled).toEqual({
+      status: "reconciled",
+      monitors: [
+        {
+          key: CONVEX_SCRAPE_FAILING_MONITOR_KEY,
+          namespace: "jive-sh",
+          status: "failedOpen",
+          reason: "Maple monitor list refused: Monitors isn't enabled on this connection",
+        },
+        {
+          key: CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY,
+          namespace: "cicd",
+          status: "failedOpen",
+          reason: "Maple monitor list refused: Monitors isn't enabled on this connection",
+        },
+      ],
+    });
+    assertNoStandingGrants(state);
+    state.mapleMonitorsDisabled = false;
+
+    state.allowCalls.length = 0;
+    state.mapleMonitorsThrows = true;
+    const thrown = await t.action(syncMonitors, {});
+    expect(thrown).toEqual({
+      status: "reconciled",
+      monitors: [
+        {
+          key: CONVEX_SCRAPE_FAILING_MONITOR_KEY,
+          namespace: "jive-sh",
+          status: "failedOpen",
+          reason: "Maple monitor sync failed open: monitor list timeout",
+        },
+        {
+          key: CICD_DEFAULT_BRANCH_FAILURES_MONITOR_KEY,
+          namespace: "cicd",
+          status: "failedOpen",
+          reason: "Maple monitor sync failed open: monitor list timeout",
+        },
+      ],
+    });
+    assertNoStandingGrants(state);
+    state.mapleMonitorsThrows = false;
+
+    // 7. Unconnected Maple skips cleanly.
+    state.mapleConnected = false;
+    expect(await t.action(syncMonitors, {})).toEqual({
       status: "skipped",
       reason: "No active Maple connection for this organization.",
     });

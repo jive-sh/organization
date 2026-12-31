@@ -12,17 +12,25 @@ import {
 } from "convex/server";
 import { v } from "convex/values";
 import { Array as Arr, Option, Predicate, Schema } from "effect";
-import type { DashboardChanges, DashboardResource, DashboardSpec, MetricBatchItem } from "jive-resource-provider-observability";
+import type {
+  DashboardChanges,
+  DashboardResource,
+  DashboardSpec,
+  MetricBatchItem,
+  MonitorChanges,
+  MonitorResource,
+  MonitorSpec,
+} from "jive-resource-provider-observability";
 import {
   buildScrapeHealthMetrics,
   computeDeploymentMetricBatch,
   metricsRecordOf,
   utcMonthStart,
-  type ConvexUsageReading,
   type PreviousDeploymentSnapshot,
 } from "./convexTelemetryModel";
 import { organization } from "./installed";
 import { hashDashboardSpec, JIVE_OBSERVABILITY_DASHBOARD_KEY, managedObservabilityDashboards, type ManagedDashboardSpec } from "./observabilityDashboardSpec";
+import { hashMonitorSpec, managedObservabilityMonitors, type ManagedMonitorSpec } from "./observabilityMonitorSpec";
 import { internalReference } from "./references";
 import type schema from "./schema";
 
@@ -62,31 +70,70 @@ const StoredDashboardAnswer = Schema.Union([
   Schema.Struct({ found: Schema.Literal(false) }),
 ]);
 
+const StoredMonitorAnswer = Schema.Union([
+  Schema.Struct({
+    found: Schema.Literal(true),
+    key: Schema.String,
+    namespace: Schema.String,
+    monitorId: Schema.String,
+    immutableId: Schema.String,
+    url: Schema.OptionFromNullOr(Schema.String),
+    specHash: Schema.String,
+    syncedAt: Schema.Number,
+  }),
+  Schema.Struct({ found: Schema.Literal(false) }),
+]);
+
+const ConvexUsageReadingSchema = Schema.Struct({
+  metric: Schema.String,
+  unit: Schema.String,
+  currentMonth: Schema.Number,
+});
+
+const TeamDeploymentUsageSchema = Schema.Struct({
+  deployment: Schema.String,
+  project: Schema.String,
+  organization: Schema.String,
+  environment: Schema.String,
+  deploymentUrl: Schema.String,
+  usage: Schema.Union([
+    Schema.Struct({
+      status: Schema.Literal("measured"),
+      seedStatus: Schema.String,
+      metrics: Schema.Array(ConvexUsageReadingSchema),
+    }),
+    Schema.Struct({
+      status: Schema.Literal("unavailable"),
+      reason: Schema.String,
+    }),
+  ]),
+});
+
+const TeamUsageAnswerSchema = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("measured"),
+    team: Schema.OptionFromOptionalKey(Schema.Number),
+    sampledAt: Schema.Number,
+    deployments: Schema.Array(TeamDeploymentUsageSchema),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("refused"),
+    reason: Schema.String,
+  }),
+]);
+
+type TeamDeploymentUsage = typeof TeamDeploymentUsageSchema.Type;
+
 interface ConnectedAccount {
   readonly connection: string;
 }
-
-interface TeamDeploymentUsage {
-  readonly deployment: string;
-  readonly project: string;
-  readonly organization: string;
-  readonly environment: string;
-  readonly deploymentUrl: string;
-  readonly usage:
-    | { readonly status: "measured"; readonly seedStatus: string; readonly metrics: ReadonlyArray<ConvexUsageReading> }
-    | { readonly status: "unavailable"; readonly reason: string };
-}
-
-type TeamUsageAnswer =
-  | { readonly status: "measured"; readonly team: number; readonly sampledAt: number; readonly deployments: ReadonlyArray<TeamDeploymentUsage> }
-  | { readonly status: "refused"; readonly reason: string };
 
 interface ConvexComponent {
   connection: {
     forOrganization: FunctionReference<"query", "internal", { organization: string }, ReadonlyArray<ConnectedAccount>>;
   };
   usage: {
-    teamUsage: FunctionReference<"action", "internal", { connection: string; organization: string }, TeamUsageAnswer>;
+    teamUsage: FunctionReference<"action", "internal", { connection: string; organization: string }, unknown>;
   };
 }
 
@@ -132,6 +179,28 @@ interface MapleComponent {
       "internal",
       { connection: string; caller: MapleCaller; id: string; changes: DashboardChanges },
       | { readonly status: "ready"; readonly resource: DashboardResource }
+      | { readonly status: "missing" }
+      | { readonly status: "refused"; readonly reason: string }
+    >;
+  };
+  monitors: {
+    list: FunctionReference<
+      "action",
+      "internal",
+      { connection: string; caller: MapleCaller; parent: { namespace: string } },
+      { readonly status: "listed"; readonly resources: ReadonlyArray<MonitorResource> } | { readonly status: "refused"; readonly reason: string }
+    >;
+    create: FunctionReference<
+      "action",
+      "internal",
+      { connection: string; caller: MapleCaller; spec: MonitorSpec },
+      { readonly status: "ready"; readonly resource: MonitorResource } | { readonly status: "refused"; readonly reason: string }
+    >;
+    update: FunctionReference<
+      "action",
+      "internal",
+      { connection: string; caller: MapleCaller; id: string; changes: MonitorChanges },
+      | { readonly status: "ready"; readonly resource: MonitorResource }
       | { readonly status: "missing" }
       | { readonly status: "refused"; readonly reason: string }
     >;
@@ -269,6 +338,72 @@ export const recordDashboard = internalMutation({
   },
 });
 
+/** O(1) indexed lookup of a synced Maple observability monitor record. */
+export const storedMonitor = internalQuery({
+  args: { key: v.string() },
+  returns: v.union(
+    v.object({
+      found: v.literal(true),
+      key: v.string(),
+      namespace: v.string(),
+      monitorId: v.string(),
+      immutableId: v.string(),
+      url: v.union(v.string(), v.null()),
+      specHash: v.string(),
+      syncedAt: v.number(),
+    }),
+    v.object({ found: v.literal(false) }),
+  ),
+  handler: async (ctx, args) => {
+    const maybeRow = Option.fromNullOr(
+      await ctx.db
+        .query("observabilityMonitors")
+        .withIndex("by_key", (q) => q.eq("key", args.key))
+        .unique(),
+    );
+    return Option.match(maybeRow, {
+      onNone: () => ({ found: false as const }),
+      onSome: (row) => ({
+        found: true as const,
+        key: row.key,
+        namespace: row.namespace,
+        monitorId: row.monitorId,
+        immutableId: row.immutableId,
+        ...encodeNullableUrl({ url: Option.fromNullOr(row.url) }),
+        specHash: row.specHash,
+        syncedAt: row.syncedAt,
+      }),
+    });
+  },
+});
+
+/** O(1) indexed upsert of a synced Maple observability monitor record. */
+export const recordMonitor = internalMutation({
+  args: {
+    key: v.string(),
+    namespace: v.string(),
+    monitorId: v.string(),
+    immutableId: v.string(),
+    url: v.union(v.string(), v.null()),
+    specHash: v.string(),
+    syncedAt: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const maybeExisting = Option.fromNullOr(
+      await ctx.db
+        .query("observabilityMonitors")
+        .withIndex("by_key", (q) => q.eq("key", args.key))
+        .unique(),
+    );
+    if (Option.isSome(maybeExisting)) {
+      await ctx.db.patch(maybeExisting.value._id, args);
+      return;
+    }
+    await ctx.db.insert("observabilityMonitors", args);
+  },
+});
+
 /**
  * Runs one Maple connector action under a fresh single-call holder granted only the minimal permission
  * required for that operation, always revoking the grant (`grants: []`) in `finally`.
@@ -305,13 +440,31 @@ async function withMapleGrant<A>(
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+interface CandidateDeploymentUsage {
+  readonly isTeamWide: boolean;
+  readonly sampledAt: number;
+  readonly entry: TeamDeploymentUsage;
+}
+
+const shouldReplaceDeploymentReading = (existing: CandidateDeploymentUsage, incoming: CandidateDeploymentUsage): boolean => {
+  if (existing.entry.usage.status !== incoming.entry.usage.status) {
+    return incoming.entry.usage.status === "measured";
+  }
+  if (existing.isTeamWide !== incoming.isTeamWide) {
+    return incoming.isTeamWide;
+  }
+  return incoming.sampledAt > existing.sampledAt;
+};
+
 /**
- * Durable scheduled emitter: reads current-month Convex usage across every cloud deployment in the
- * organization's connected Convex team and emits monthly totals, per-interval deltas, and hourly
- * burn rates to Maple via `jive-connector-maple`.
+ * Durable scheduled emitter: reads current-month Convex usage across every active Convex connection
+ * for the organization (both team-wide accounts and single-deployment `deployment-key` connections),
+ * deduplicates by deployment name preferring team-wide readings, and emits monthly totals,
+ * per-interval deltas, and hourly burn rates to Maple via `jive-connector-maple`.
  *
- * Strictly fail-open: never throws if Convex or Maple is unconnected or unreachable. Snapshots
- * advance only after Maple accepts the batch so transient Maple outages never lose deltas.
+ * Strictly fail-open per connection and overall: never throws if Convex or Maple is unconnected or
+ * unreachable. Snapshots advance only after Maple accepts the batch so transient Maple outages never
+ * lose deltas.
  */
 export const collectAndEmit = internalAction({
   args: {},
@@ -342,8 +495,7 @@ export const collectAndEmit = internalAction({
 
     try {
       const convexAccounts = await ctx.runQuery(convex.connection.forOrganization, { organization });
-      const maybeConvexConnection = Option.map(Arr.head(convexAccounts), ({ connection }) => connection);
-      if (Option.isNone(maybeConvexConnection)) {
+      if (convexAccounts.length === 0) {
         return { status: "skipped" as const, reason: "No active Convex connection for this organization." };
       }
       const mapleAccounts = await ctx.runQuery(maple.connection.forOrganization, { organization });
@@ -352,16 +504,52 @@ export const collectAndEmit = internalAction({
         return { status: "skipped" as const, reason: "No active Maple connection for this organization." };
       }
 
-      const teamAnswer = await ctx.runAction(convex.usage.teamUsage, {
-        connection: maybeConvexConnection.value,
-        organization,
-      });
-      if (teamAnswer.status === "refused") {
-        return { status: "failedOpen" as const, reason: `Convex usage read refused: ${teamAnswer.reason}` };
+      const byDeployment = new Map<string, CandidateDeploymentUsage>();
+      const connectionFailures: Array<string> = [];
+      let successfulConnections = 0;
+      let latestSampledAt = 0;
+
+      for (const { connection } of convexAccounts) {
+        try {
+          const rawAnswer = await ctx.runAction(convex.usage.teamUsage, {
+            connection,
+            organization,
+          });
+          const maybeAnswer = Schema.decodeUnknownOption(TeamUsageAnswerSchema)(rawAnswer);
+          if (Option.isNone(maybeAnswer)) {
+            connectionFailures.push("Convex usage read returned an unexpected response.");
+            continue;
+          }
+          const answer = maybeAnswer.value;
+          if (answer.status === "refused") {
+            connectionFailures.push(`Convex usage read refused: ${answer.reason}`);
+            continue;
+          }
+          successfulConnections += 1;
+          if (answer.sampledAt > latestSampledAt) {
+            latestSampledAt = answer.sampledAt;
+          }
+          const isTeamWide = Option.isSome(answer.team);
+          for (const entry of answer.deployments) {
+            const incoming: CandidateDeploymentUsage = { isTeamWide, sampledAt: answer.sampledAt, entry };
+            const maybeExisting = Option.fromUndefinedOr(byDeployment.get(entry.deployment));
+            if (Option.isNone(maybeExisting) || shouldReplaceDeploymentReading(maybeExisting.value, incoming)) {
+              byDeployment.set(entry.deployment, incoming);
+            }
+          }
+        } catch (error) {
+          connectionFailures.push(`Convex usage read failed: ${reasonOf(error)}`);
+        }
       }
 
-      const sampledAt = teamAnswer.sampledAt;
-      const month = utcMonthStart(sampledAt);
+      if (successfulConnections === 0) {
+        const reason = Option.getOrElse(Arr.head(connectionFailures), () => "Convex usage read failed.");
+        return {
+          status: "failedOpen" as const,
+          reason: connectionFailures.length > 1 ? connectionFailures.join("; ") : reason,
+        };
+      }
+
       const batch: Array<MetricBatchItem> = [];
       const toRecord: Array<{
         readonly deployment: string;
@@ -375,12 +563,13 @@ export const collectAndEmit = internalAction({
       }> = [];
 
       let okCount = 0;
-      let errorCount = 0;
-      for (const entry of teamAnswer.deployments) {
+      let errorCount = connectionFailures.length;
+      for (const { sampledAt, entry } of byDeployment.values()) {
         if (entry.usage.status === "unavailable") {
           errorCount += 1;
           continue;
         }
+        const month = utcMonthStart(sampledAt);
         okCount += 1;
         const previousRaw = await ctx.runQuery(internalReference<"query">("convexTelemetry:previousSnapshot"), {
           deployment: entry.deployment,
@@ -413,7 +602,7 @@ export const collectAndEmit = internalAction({
         });
       }
 
-      batch.push(...buildScrapeHealthMetrics({ sampledAt, organization, okCount, errorCount }));
+      batch.push(...buildScrapeHealthMetrics({ sampledAt: latestSampledAt, organization, okCount, errorCount }));
 
       const ingested = await withMapleGrant(
         ctx,
@@ -788,6 +977,271 @@ export const syncDashboard = internalAction({
       };
     } catch (error) {
       return { status: "failedOpen" as const, reason: `Maple dashboard sync failed open: ${reasonOf(error)}` };
+    }
+  },
+});
+
+type MonitorSyncOutcome =
+  | {
+      readonly key: string;
+      readonly namespace: string;
+      readonly status: "synced";
+      readonly action: "created" | "updated" | "unchanged";
+      readonly monitorId: string;
+      readonly immutableId: string;
+      readonly maybeUrl: Option.Option<string>;
+    }
+  | {
+      readonly key: string;
+      readonly namespace: string;
+      readonly status: "failedOpen";
+      readonly reason: string;
+    };
+
+const monitorSyncOutcomeValidator = v.union(
+  v.object({
+    key: v.string(),
+    namespace: v.string(),
+    status: v.literal("synced"),
+    action: v.union(v.literal("created"), v.literal("updated"), v.literal("unchanged")),
+    monitorId: v.string(),
+    immutableId: v.string(),
+    url: v.union(v.string(), v.null()),
+  }),
+  v.object({
+    key: v.string(),
+    namespace: v.string(),
+    status: v.literal("failedOpen"),
+    reason: v.string(),
+  }),
+);
+
+function monitorChangesFromSpec(spec: MonitorSpec): MonitorChanges {
+  return {
+    name: spec.name,
+    query: spec.query,
+    message: spec.message,
+    threshold: spec.threshold,
+    operator: spec.operator,
+    windowSeconds: spec.windowSeconds,
+    ...Option.match(Option.fromUndefinedOr(spec.severity), { onNone: () => ({}), onSome: (severity) => ({ severity }) }),
+    ...Option.match(Option.fromUndefinedOr(spec.enabled), { onNone: () => ({}), onSome: (enabled) => ({ enabled }) }),
+  };
+}
+
+/**
+ * Reconciles one declared Maple monitor against `observabilityMonitors` by `specHash`.
+ *
+ * Skips all Maple API calls when the stored `specHash` and `namespace` match the current spec.
+ * Never throws; any refusal (including `"Monitors isn't enabled on this connection"`) or network
+ * failure returns `failedOpen` after revoking its single-call ephemeral grant.
+ */
+async function reconcileOneMonitor(
+  ctx: Pick<GenericActionCtx<Model>, "runQuery" | "runMutation" | "runAction">,
+  input: {
+    readonly maple: MapleComponent;
+    readonly connection: string;
+    readonly entry: ManagedMonitorSpec;
+  },
+): Promise<MonitorSyncOutcome> {
+  const { maple, connection, entry } = input;
+  const { key, spec } = entry;
+  const namespace = spec.namespace;
+
+  try {
+    const specHash = await hashMonitorSpec(spec);
+    const storedRaw = await ctx.runQuery(internalReference<"query">("convexTelemetry:storedMonitor"), { key });
+    const maybeStored = Option.flatMap(Schema.decodeUnknownOption(StoredMonitorAnswer)(storedRaw), (answer) =>
+      answer.found ? Option.some(answer) : Option.none(),
+    );
+
+    if (Option.isSome(maybeStored) && maybeStored.value.namespace === namespace && maybeStored.value.specHash === specHash) {
+      return {
+        key,
+        namespace,
+        status: "synced",
+        action: "unchanged",
+        monitorId: maybeStored.value.monitorId,
+        immutableId: maybeStored.value.immutableId,
+        maybeUrl: maybeStored.value.url,
+      };
+    }
+
+    const persist = async (resource: MonitorResource, action: "created" | "updated"): Promise<MonitorSyncOutcome> => {
+      const maybeUrl = Option.fromNullOr(resource.url);
+      await ctx.runMutation(internalReference<"mutation">("convexTelemetry:recordMonitor"), {
+        key,
+        namespace,
+        monitorId: resource.id,
+        immutableId: resource.immutableId,
+        ...encodeNullableUrl({ url: maybeUrl }),
+        specHash,
+        syncedAt: Date.now(),
+      });
+      return {
+        key,
+        namespace,
+        status: "synced",
+        action,
+        monitorId: resource.id,
+        immutableId: resource.immutableId,
+        maybeUrl,
+      };
+    };
+
+    if (Option.isSome(maybeStored) && maybeStored.value.namespace === namespace) {
+      const storedId = maybeStored.value.monitorId;
+      const updated = await withMapleGrant(
+        ctx,
+        {
+          maple,
+          connection,
+          operation: "monitor-update",
+          grant: { resourceType: "monitor", instance: storedId, permission: "write" },
+        },
+        (caller) =>
+          ctx.runAction(maple.monitors.update, {
+            connection,
+            caller,
+            id: storedId,
+            changes: monitorChangesFromSpec(spec),
+          }),
+      );
+      if (updated.status === "ready") return await persist(updated.resource, "updated");
+      if (updated.status === "refused") {
+        return { key, namespace, status: "failedOpen", reason: `Maple monitor update refused: ${updated.reason}` };
+      }
+      // `missing` (deleted out of band in Maple) falls through to name-based list/create reconciliation below.
+    }
+
+    // jive-abstract-connector's `list` handler requires EVERY_INSTANCE ("*") with read permission;
+    // this grant is strictly read-only (never "*" write) and revoked immediately in `finally`.
+    const listed = await withMapleGrant(
+      ctx,
+      {
+        maple,
+        connection,
+        operation: "monitor-list",
+        grant: { resourceType: "monitor", instance: "*", permission: "read" },
+      },
+      (caller) =>
+        ctx.runAction(maple.monitors.list, {
+          connection,
+          caller,
+          parent: { namespace },
+        }),
+    );
+    if (listed.status === "refused") {
+      return { key, namespace, status: "failedOpen", reason: `Maple monitor list refused: ${listed.reason}` };
+    }
+    const maybeExisting = Arr.findFirst(listed.resources, (monitor) => monitor.name === spec.name);
+    if (Option.isSome(maybeExisting)) {
+      const existingId = maybeExisting.value.id;
+      const updated = await withMapleGrant(
+        ctx,
+        {
+          maple,
+          connection,
+          operation: "monitor-update",
+          grant: { resourceType: "monitor", instance: existingId, permission: "write" },
+        },
+        (caller) =>
+          ctx.runAction(maple.monitors.update, {
+            connection,
+            caller,
+            id: existingId,
+            changes: monitorChangesFromSpec(spec),
+          }),
+      );
+      if (updated.status === "ready") return await persist(updated.resource, "updated");
+      return {
+        key,
+        namespace,
+        status: "failedOpen",
+        reason: updated.status === "refused" ? `Maple monitor update refused: ${updated.reason}` : "Maple monitor disappeared during update.",
+      };
+    }
+
+    const created = await withMapleGrant(
+      ctx,
+      {
+        maple,
+        connection,
+        operation: "monitor-create",
+        grant: { resourceType: "monitor", instance: namespace, permission: "write" },
+      },
+      (caller) =>
+        ctx.runAction(maple.monitors.create, {
+          connection,
+          caller,
+          spec,
+        }),
+    );
+    if (created.status === "refused") {
+      return { key, namespace, status: "failedOpen", reason: `Maple monitor create refused: ${created.reason}` };
+    }
+    return await persist(created.resource, "created");
+  } catch (error) {
+    return { key, namespace, status: "failedOpen", reason: `Maple monitor sync failed open: ${reasonOf(error)}` };
+  }
+}
+
+/**
+ * Durable scheduled reconciler: idempotently creates or updates every declared Maple observability
+ * monitor (`convex-scrape-failing` and `cicd-default-branch-failures`) when its `specHash` changes.
+ *
+ * Strictly fail-open: never throws if Maple is unconnected, unreachable, or lacks the
+ * `observability.monitor` resource enabled on the connection.
+ */
+export const syncMonitors = internalAction({
+  args: {},
+  returns: v.union(
+    v.object({
+      status: v.literal("reconciled"),
+      monitors: v.array(monitorSyncOutcomeValidator),
+    }),
+    v.object({
+      status: v.literal("skipped"),
+      reason: v.string(),
+    }),
+    v.object({
+      status: v.literal("failedOpen"),
+      reason: v.string(),
+    }),
+  ),
+  handler: async (ctx) => {
+    const maybeMaple = mapleComponent();
+    if (Option.isNone(maybeMaple)) {
+      return { status: "skipped" as const, reason: "Maple connector component is not mounted." };
+    }
+    const maple = maybeMaple.value;
+
+    try {
+      const mapleAccounts = await ctx.runQuery(maple.connection.forOrganization, { organization });
+      const maybeMapleConnection = Option.map(Arr.head(mapleAccounts), ({ connection }) => connection);
+      if (Option.isNone(maybeMapleConnection)) {
+        return { status: "skipped" as const, reason: "No active Maple connection for this organization." };
+      }
+      const connection = maybeMapleConnection.value;
+      const encodeOutcome = (outcome: MonitorSyncOutcome) =>
+        outcome.status === "failedOpen"
+          ? outcome
+          : {
+              key: outcome.key,
+              namespace: outcome.namespace,
+              status: outcome.status,
+              action: outcome.action,
+              monitorId: outcome.monitorId,
+              immutableId: outcome.immutableId,
+              ...encodeNullableUrl({ url: outcome.maybeUrl }),
+            };
+      const monitors = [];
+      for (const entry of managedObservabilityMonitors(organization)) {
+        monitors.push(encodeOutcome(await reconcileOneMonitor(ctx, { maple, connection, entry })));
+      }
+      return { status: "reconciled" as const, monitors };
+    } catch (error) {
+      return { status: "failedOpen" as const, reason: `Maple monitor reconciliation failed open: ${reasonOf(error)}` };
     }
   },
 });

@@ -35,6 +35,7 @@ import {
   jiveShOrganization,
   observabilityDashboards,
   observabilityMetrics,
+  observabilityMonitors,
   organizationDefinition,
   organizationRepo,
   renovateWorkers,
@@ -305,6 +306,7 @@ describe("jive-sh declarative organizationDefinition", () => {
     expect(renovateWorkers.id).toBe("renovate");
     expect(observabilityMetrics.id).toBe("*");
     expect(observabilityDashboards.id).toBe("*");
+    expect(observabilityMonitors.id).toBe("*");
     expect(docsSite.id).toBe("jive-sh/docs");
     expect(Option.map(organizationDefinition.findTeam(ADMIN_TEAM), (team) => team.resourceGrants)).toEqual(
       Option.some([
@@ -339,6 +341,17 @@ describe("jive-sh declarative organizationDefinition", () => {
           instance: "*",
           maybeImmutableId: Option.none(),
           maybeResourceName: Option.some("observabilityDashboards"),
+          permissions: ["read", "write"],
+        },
+        {
+          kind: "resource",
+          provider: "observability",
+          resourceType: "monitor",
+          module: "monitors",
+          connectorMount: "maple",
+          instance: "*",
+          maybeImmutableId: Option.none(),
+          maybeResourceName: Option.some("observabilityMonitors"),
           permissions: ["read", "write"],
         },
         {
@@ -424,6 +437,17 @@ describe("jive-sh declarative organizationDefinition", () => {
           instance: "*",
           maybeImmutableId: Option.none(),
           maybeResourceName: Option.some("observabilityDashboards"),
+          permissions: ["read"],
+        },
+        {
+          kind: "resource",
+          provider: "observability",
+          resourceType: "monitor",
+          module: "monitors",
+          connectorMount: "maple",
+          instance: "*",
+          maybeImmutableId: Option.none(),
+          maybeResourceName: Option.some("observabilityMonitors"),
           permissions: ["read"],
         },
       ]),

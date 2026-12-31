@@ -29,6 +29,17 @@ const observabilityDashboards = defineTable({
   syncedAt: v.number(),
 }).index("by_key", ["key"]);
 
+/** Synced Maple observability monitor records keyed by logical monitor key. */
+const observabilityMonitors = defineTable({
+  key: v.string(),
+  namespace: v.string(),
+  monitorId: v.string(),
+  immutableId: v.string(),
+  url: v.union(v.string(), v.null()),
+  specHash: v.string(),
+  syncedAt: v.number(),
+}).index("by_key", ["key"]);
+
 export const filesystemCreation = v.object({
   status: v.literal("created"),
   shareId: v.string(),
@@ -121,4 +132,5 @@ export const extraTables = {
   computeAlwaysLeases,
   convexUsageSnapshots,
   observabilityDashboards,
+  observabilityMonitors,
 };

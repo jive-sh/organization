@@ -29,6 +29,15 @@ const ciAvgDurationBy = (groupBy: string, window: string): string =>
 const ciFailureRateBy = (groupBy: string): string =>
   `100 * sum by (${groupBy}) (sum_over_time(ci_step_runs{${CICD_FILTER_BASE}, outcome="failure"}[$__range])) / sum by (${groupBy}) (sum_over_time(ci_step_runs{${CICD_FILTER_BASE}}[$__range]))`;
 
+const WORKFLOW_VARIABLE_MATCH = 'workflow_step_duration_count{service_name="workflows"}';
+const WORKFLOW_FILTER = 'service_name="workflows", workflow=~"$workflow", step_id=~"$step_id"';
+
+const workflowAvgWaitBy = (waitFilter: string, groupBy: string, window: string): string =>
+  `sum by (${groupBy}) (sum_over_time(workflow_step_wait_duration_sum{${WORKFLOW_FILTER}, ${waitFilter}}[${window}])) / sum by (${groupBy}) (sum_over_time(workflow_step_wait_duration_count{${WORKFLOW_FILTER}, ${waitFilter}}[${window}]))`;
+
+const workflowAvgDuration = (window: string): string =>
+  `sum by (workflow, step_id) (sum_over_time(workflow_step_duration_sum{${WORKFLOW_FILTER}}[${window}])) / sum by (workflow, step_id) (sum_over_time(workflow_step_duration_count{${WORKFLOW_FILTER}}[${window}]))`;
+
 /** Shared CI/CD PromQL filter variables reused across both the dedicated CI/CD board and the overview board. */
 export function cicdDashboardVariables(): Array<DashboardVariable> {
   return [
@@ -281,7 +290,8 @@ export function cicdPipelineDashboardSpec(): DashboardSpec {
  * 2. CI Pipeline Metrics (Stream 2, namespace = `cicd`): shared single-source-of-truth widgets over
  *    `ci.step.duration` (`_sum`/`_count`) and `ci.step.runs` scoped with `service_name="cicd"`.
  * 3. Workflow Step Timings (Stream 3, namespace = `workflows`): `workflow.step.wait_duration` (by `wait_kind`:
- *    `queue`, `retry`, `input`) and `workflow.step.duration` histograms (ms) by `workflow` and `step_id`.
+ *    `queue`, `retry`, `input`) and `workflow.step.duration` histograms (ms) scoped with `service_name="workflows"`
+ *    by `workflow` and `step_id`.
  */
 export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec {
   return {
@@ -318,7 +328,7 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
         label: "Workflow",
         includeAll: true,
         labelName: "workflow",
-        match: 'workflow_step_duration_count{job=~"workflows(/workflows)?"}',
+        match: WORKFLOW_VARIABLE_MATCH,
       },
       {
         type: "promql",
@@ -326,7 +336,7 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
         label: "Workflow Step",
         includeAll: true,
         labelName: "step_id",
-        match: 'workflow_step_duration_count{job=~"workflows(/workflows)?"}',
+        match: WORKFLOW_VARIABLE_MATCH,
       },
     ],
     sections: [
@@ -520,33 +530,31 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
       // Section 3 — Tab 1: Workflow Wait & Input Time (Stream 3, namespace = workflows)
       {
         id: "workflow-step-wait-by-step",
-        title: "Workflow Step Queue & Retry Wait P95 (ms) by Workflow & Step ID",
-        description: "Time spent waiting in queue or retry per step, viewable by workflow and step_id.",
+        title: "Workflow Step Queue & Retry Avg Wait (ms) by Workflow & Step ID",
+        description: "Average time spent waiting in queue or retry per step, viewable by workflow and step_id.",
         panelType: "line",
-        unit: "ms",
+        unit: "duration_ms",
         sectionId: "sec-workflow",
         tabId: "tab-wf-wait",
         layout: { x: 0, y: 0, w: 6, h: 6 },
         query: {
           kind: "promql",
-          query:
-            'histogram_quantile(0.95, sum by (workflow, step_id, wait_kind, le) (rate(workflow_step_wait_duration_bucket{job=~"workflows(/workflows)?", wait_kind!="input"}[5m])))',
+          query: workflowAvgWaitBy('wait_kind!="input"', "workflow, step_id, wait_kind", "$__rate_interval"),
           legendFormat: "{{workflow}} · {{step_id}} ({{wait_kind}})",
         },
       },
       {
         id: "workflow-step-input-wait",
-        title: "Workflow Input Wait Time P95 (ms) by Workflow & Step ID",
-        description: "Time waiting on human or external input per step, viewable by workflow and step_id.",
-        panelType: "bar",
-        unit: "ms",
+        title: "Workflow Input Avg Wait Time (ms) by Workflow & Step ID",
+        description: "Average time waiting on human or external input per step, viewable by workflow and step_id.",
+        panelType: "line",
+        unit: "duration_ms",
         sectionId: "sec-workflow",
         tabId: "tab-wf-wait",
         layout: { x: 6, y: 0, w: 6, h: 6 },
         query: {
           kind: "promql",
-          query:
-            'histogram_quantile(0.95, sum by (workflow, step_id, le) (rate(workflow_step_wait_duration_bucket{job=~"workflows(/workflows)?", wait_kind="input"}[5m])))',
+          query: workflowAvgWaitBy('wait_kind="input"', "workflow, step_id", "$__rate_interval"),
           legendFormat: "{{workflow}} · {{step_id}}",
         },
       },
@@ -554,31 +562,31 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
       // Section 3 — Tab 2: Workflow Step Execution Time (Stream 3, namespace = workflows)
       {
         id: "workflow-step-duration-by-step",
-        title: "Workflow Step Execution P95 (ms) by Workflow & Step ID",
-        description: "Active execution duration on a step, viewable by workflow and step_id.",
+        title: "Workflow Step Avg Execution Time (ms) by Workflow & Step ID",
+        description: "Average active execution duration per interval on a step, viewable by workflow and step_id.",
         panelType: "line",
-        unit: "ms",
+        unit: "duration_ms",
         sectionId: "sec-workflow",
         tabId: "tab-wf-exec",
         layout: { x: 0, y: 0, w: 6, h: 6 },
         query: {
           kind: "promql",
-          query: 'histogram_quantile(0.95, sum by (workflow, step_id, le) (rate(workflow_step_duration_bucket{job=~"workflows(/workflows)?"}[5m])))',
+          query: workflowAvgDuration("$__rate_interval"),
           legendFormat: "{{workflow}} · {{step_id}}",
         },
       },
       {
         id: "workflow-step-duration-breakdown",
-        title: "Workflow Step Avg Execution Time (ms) by Workflow & Step ID",
-        panelType: "hbar",
-        unit: "ms",
+        title: "Workflow Step Rolling Avg Execution Time (ms) by Workflow & Step ID",
+        description: "Rolling-window average active execution duration across the selected range by workflow and step_id.",
+        panelType: "line",
+        unit: "duration_ms",
         sectionId: "sec-workflow",
         tabId: "tab-wf-exec",
         layout: { x: 6, y: 0, w: 6, h: 6 },
         query: {
           kind: "promql",
-          query:
-            'sum by (workflow, step_id) (rate(workflow_step_duration_sum{job=~"workflows(/workflows)?"}[5m])) / sum by (workflow, step_id) (rate(workflow_step_duration_count{job=~"workflows(/workflows)?"}[5m]))',
+          query: workflowAvgDuration("$__range"),
           legendFormat: "{{workflow}} · {{step_id}}",
         },
       },

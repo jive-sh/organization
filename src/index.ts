@@ -163,6 +163,12 @@ export const observabilityDashboards = observabilityProvider.resource(
   { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("observabilityDashboards") },
 );
 
+export const observabilityMonitors = observabilityProvider.resource(
+  "monitor",
+  { connector: maple, id: "*" },
+  { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("observabilityMonitors") },
+);
+
 export const docsSite = staticSiteHostProvider.resource(
   "site",
   { connector: cloudflare, id: "jive-sh/docs" },
@@ -173,13 +179,14 @@ export const adminTeam = defineTeam({
   ...TEAM_DEFAULTS,
   name: ADMIN_TEAM,
   maybeDescription: Option.some(
-    "Full administrative access to the organization, Renovate compute workers, Maple observability metrics and dashboards, and the Cloudflare Pages docs site.",
+    "Full administrative access to the organization, Renovate compute workers, Maple observability metrics, dashboards, and monitors, and the Cloudflare Pages docs site.",
   ),
   permissions: [
     orgPermissions.all,
     computeProvider.grant(renovateWorkers, ["run", "administer"]),
     observabilityProvider.permissions.metric.read(observabilityMetrics),
     observabilityProvider.grant(observabilityDashboards, ["read", "write"]),
+    observabilityProvider.grant(observabilityMonitors, ["read", "write"]),
     staticSiteHostProvider.grant(docsSite, ["preview", "publish", "administer"]),
   ],
 });
@@ -202,7 +209,7 @@ export const engineeringTeam = defineTeam({
 export const operatorsTeam = defineTeam({
   ...TEAM_DEFAULTS,
   name: "operators",
-  maybeDescription: Option.some("Operate workflows, read organization status and observability metrics and dashboards, and run compute workers."),
+  maybeDescription: Option.some("Operate workflows, read organization status and observability metrics, dashboards, and monitors, and run compute workers."),
   permissions: [
     orgPermissions.connectors.read,
     orgPermissions.workflows.read,
@@ -216,6 +223,7 @@ export const operatorsTeam = defineTeam({
     computeProvider.grant(renovateWorkers, ["run", "administer"]),
     observabilityProvider.permissions.metric.read(observabilityMetrics),
     observabilityProvider.permissions.dashboard.read(observabilityDashboards),
+    observabilityProvider.permissions.monitor.read(observabilityMonitors),
   ],
 });
 
@@ -252,6 +260,7 @@ export const organizationDefinition = createOrganization({
     renovateWorkers,
     observabilityMetrics,
     observabilityDashboards,
+    observabilityMonitors,
     docsSite,
   ],
   teams: [adminTeam, engineeringTeam, operatorsTeam],
