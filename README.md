@@ -78,9 +78,9 @@ or the organization runs it (self-hosted), as the organization chose when it was
     in one internal `bindResources` call (`jive-abstract-organization` 0.96.0, `@jive-sh/workflow-platform` 6.12.0);
     `bindResource` stays for `computeProof.ts`, which binds the mount check's input alone. An owner's `bind` from the app
     keeps a pinned resource's immutable id when it binds it again to what it is bound to, and refuses any other binding
-    of a resource whose provider pins a permission it declares. So `skillRefinement.skills` and
-    `dependencyUpdates.repository` are bound in the manifest, and `computeMirrorCheck.mirrors` by its proof through the
-    internal functions, never from the app;
+    of a resource whose provider pins a permission it declares. So a new binding of
+    `skillRefinement.skills` or `dependencyUpdates.repository` goes in the manifest, which binds neither yet, and
+    `computeMirrorCheck.mirrors` is bound by its proof through the internal functions;
   - its seven connectors, each a dependency in `package.json`, mounted in `convex.config.ts`: `jive-connector-github` as
     `github`, `jive-connector-cloudflare` as `cloudflare`, `jive-connector-maple` as `maple`, and, under the names Jive's
     server used, `packageRegistryNpm`,
