@@ -192,6 +192,70 @@ for changed in '.state.kind="failed"' '.args[0].generation="previous"' '.name="a
   wakeObservation <<<"[$changedWake]" | jq -e '.verified == false' >/dev/null
 done
 
+# The readback, against a Convex CLI stand-in whose wake job is replaced as it reads. Its scenario says what the job the
+# scheduler row names is at each read: "replaced" succeeded at the first read and is pending at the next, as a wake that
+# ran between the reads leaves it; "succeeded" stays succeeded; "failed" and "absent" are no race.
+readback=$work/readback
+mkdir -p "$readback/node_modules/.bin" "$readback/home"
+cp -R ci package.json "$readback/"
+cat > "$readback/node_modules/.bin/convex" <<'STUB'
+#!/usr/bin/env bash
+scenario=$(cat "$HOME/scenario")
+reads=$(cat "$HOME/reads")
+connection=$(jq -r '.jive.organization.namedResources[] | select(.name == "computeCheckWorkers") | .connection' package.json)
+case "$*" in
+  'data resourceBindings --limit 1000 --format jsonArray')
+    jq -cn --arg c "$connection" '[{workflow:"computeCheck"},{workflow:"computeMountCheck"}] |
+      map(. + {resource:"machines",connection:$c,instance:"jive-compute-test",provider:"compute",type:"worker"})' ;;
+  'run workflows:workflow {"workflow":"computeCheck"}') echo '{"graph":{"resources":{"machines":{"provider":"compute","type":"worker","permissions":["run"]}}}}' ;;
+  'run workflows:workflow {"workflow":"computeMountCheck"}')
+    echo '{"graph":{"resources":{"machines":{"provider":"compute","type":"worker","permissions":["run"]},"inputs":{"provider":"compute","type":"filesystem","permissions":["mount"]}}}}' ;;
+  'run computeLauncher:releaseReadback {}')
+    echo $((reads + 1)) > "$HOME/reads"
+    echo '{"active":true,"scheduled":false,"preparations":1,"legacyBindings":0,"filesystemBindings":0,"workerBindings":1}' ;;
+  'data computeSchedules --limit 1000 --format jsonArray')
+    job=job-$reads
+    [[ $scenario == absent ]] && job=job-gone
+    jq -cn --arg job "$job" '[{module:"computeLauncher",job:$job,generation:"current"}]' ;;
+  'data _scheduled_functions --limit 100 --format jsonArray')
+    kind=success
+    [[ $scenario == replaced && $reads -ge 2 ]] && kind=pending
+    [[ $scenario == failed ]] && kind=failed
+    jq -cn --arg job "job-$reads" --arg kind "$kind" '[{_id:$job,name:"computeLauncher:wake",args:[{generation:"current"}],state:{kind:$kind}}]' ;;
+  'run --component computeDigitalOcean connection:forOrganization {"organization":"jive-sh"}')
+    jq -cn --arg c "${connection#*:}" '[{connection:$c,account:{id:"team-1"},expiresAt:1,
+      resources:[{provider:"compute",resourceType:"worker"},{provider:"compute",resourceType:"filesystem"}]}]' ;;
+  'data grants --component computeDigitalOcean --limit 1000 --format jsonArray') echo '[]' ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$readback/node_modules/.bin/convex"
+# Runs the readback in `$1`'s scenario and answers how many times it read the launcher's readback.
+readbackRun() {
+  printf '%s\n' "$1" > "$readback/home/scenario"
+  echo 0 > "$readback/home/reads"
+  (cd "$readback" && env -i PATH="$PATH" HOME="$readback/home" GITHUB_ACTIONS=true GITHUB_REPOSITORY=jive-sh/organization \
+    GITHUB_REPOSITORY_ID=1477074706 GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch \
+    GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=1 COMPUTE_CHECK_APPROVED=jive-compute-test \
+    COMPUTE_CHECK_ACCOUNT=team-1 CONVEX_DEPLOY_KEY='prod:fiery-rat-314|fixture' \
+    ACTIONS_ID_TOKEN_REQUEST_URL=https://example.actions.githubusercontent.com/mock ACTIONS_ID_TOKEN_REQUEST_TOKEN=fixture \
+    bash ci/compute-readback.sh > "$readback/home/output" 2>/dev/null)
+}
+readsOf() { cat "$readback/home/reads"; }
+# A wake that replaced its job between the reads: the readback reads again and passes, reporting the job now scheduled.
+readbackRun replaced
+[[ $(readsOf) == 2 ]]
+head -n 1 "$readback/home/output" | jq -e '.application.scheduled and .application.schedulerReadback.state == "pending"' >/dev/null
+# A job that stays succeeded is read 3 more times, and then the readback fails, naming it.
+if readbackRun succeeded; then exit 1; fi
+[[ $(readsOf) == 4 ]]
+head -n 1 "$readback/home/output" | jq -e '(.application.scheduled | not) and .application.schedulerReadback.state == "success"' >/dev/null
+# A failed job, or a row naming a job the scheduler doesn't have, fails at once.
+for scenario in failed absent; do
+  if readbackRun "$scenario"; then exit 1; fi
+  [[ $(readsOf) == 1 ]]
+done
+
 # The computeCheck tasks, against a Convex CLI stand-in that plays its scenario out on a clock of its own: `sleep` moves
 # the clock and `date` reads it. It answers each call from the scenario as it stands at that moment and fails any other.
 task=$work/task
