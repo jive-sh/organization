@@ -1,4 +1,3 @@
-import type { Workflow } from "@jive-sh/workflow-platform";
 import { Option } from "effect";
 import { computeAlwaysCheck, computeCheck, computeMirrorCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
@@ -11,21 +10,6 @@ import {
 } from "jive-agentic-workflow-dependency-updates";
 import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
-import manifest from "../../package.json";
-
-function fromInstalledPackage<Definition extends Pick<Workflow.WorkflowDefinition, "package">>(
-  definition: Definition,
-  name: keyof typeof manifest.dependencies,
-  repository: string,
-) {
-  // The installed package pins identify older definitions built before provenance was emitted: those have no `package` at all.
-  return {
-    ...definition,
-    package: Option.orElse(Option.flatten(Option.fromNullishOr(definition.package)), () =>
-      Option.some({ name, version: manifest.dependencies[name], repository }),
-    ),
-  };
-}
 
 /** Organization policy for `dependencyUpdates` PR webhook intake: trusts `clanker-jive[bot]` alongside standard Renovate bot logins. */
 export const dependencyUpdatesEventMapperConfig = {
@@ -45,32 +29,21 @@ export const dependencyUpdatesEventMapperConfig = {
  * the workflows' diagrams (`comments.ts`).
  */
 export const workflows = [
-  fromInstalledPackage(computeCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
+  computeCheck,
   // Its CPU budget stays 0, so it keeps no machine, except while the always check holds a lease (computeAlwaysCheck.ts).
-  fromInstalledPackage(computeAlwaysCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
+  computeAlwaysCheck,
   // The manifest binds the worker pool. The proof stays idle without its filesystem.
-  fromInstalledPackage(computeMountCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
+  computeMountCheck,
   // The git mirror proof (jive-sh/workflow-platform#60). Its CPU budget stays 0, so it starts no machine, and its volume
   // and source repository stay unbound until the proof is approved (README).
-  fromInstalledPackage(computeMirrorCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
+  computeMirrorCheck,
   // The original 0.4.0 definition carries its own worker provenance. No style classifier is bound here.
   withoutStyleJudge(commentAnswering.graph),
   {
-    ...fromInstalledPackage(skillRefinement, "jive-agentic-workflow-skill-refinement", "https://github.com/jive-sh/jive-agentic-workflow-skill-refinement"),
+    ...skillRefinement,
     maybeReview: Option.some({ step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" }),
   },
-  fromInstalledPackage(
-    commandDocMaintenance,
-    "jive-agentic-workflow-command-doc-maintenance",
-    "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance",
-  ),
-  fromInstalledPackage(
-    commandDocMaintenanceHourly,
-    "jive-agentic-workflow-command-doc-maintenance",
-    "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance",
-  ),
-  withDependencyUpdatesEventMapper(
-    fromInstalledPackage(dependencyUpdates, "jive-agentic-workflow-dependency-updates", "https://github.com/jive-sh/jive-agentic-workflow-dependency-updates"),
-    dependencyUpdatesEventMapperConfig,
-  ),
+  commandDocMaintenance,
+  commandDocMaintenanceHourly,
+  withDependencyUpdatesEventMapper(dependencyUpdates, dependencyUpdatesEventMapperConfig),
 ];
