@@ -112,44 +112,6 @@ or the organization runs it (self-hosted), as the organization chose when it was
     `maple` runs `jive-connector-maple`, signing in by Maple's CLI device grant on this server and exposing the
     `observability` provider (`metric`, `monitor`, `log`, and `dashboard` resource types) with sealed CLI API key and
     managed OTLP source credentials.
-- `convexTelemetry.ts`, `convexTelemetryModel.ts`, `observabilityDashboardSpec.ts`, `observabilityMonitorSpec.ts`, and
-  `crons.ts` emit per-deployment Convex usage metrics to Maple every 5 minutes and reconcile declared Maple dashboards
-  and monitors:
-  - `convexTelemetry:collectAndEmit` reads current-month Convex usage across every active Convex connection for the
-    organization (both team-wide accounts and single-deployment `deployment-key` connections) through
-    `backendHostConvex`'s `usage:teamUsage` (keeping Convex credentials sealed inside the connector component),
-    deduplicates readings by deployment name preferring team-wide readings over `deployment-key` connections, looks up
-    the prior snapshot per deployment via the O(1) indexed `convexUsageSnapshots` table (`by_deployment`), and emits
-    `monthly_total`, `interval_delta`, and `rate_per_hour` metrics for all Convex usage counters (`databaseIoGb`,
-    `functionCalls`, `dataEgressGb`, `queryMutationComputeGbHours`, `actionComputeConvexGbHours`,
-    `actionComputeCpuGbHours`, `actionComputeNodeJsGbHours`, `searchQueryGb`, and `aiGatewayCostDollars`) plus
-    `jive.convex.scrape.deployments_total` to Maple via `maple`'s `metrics:ingestBatch`. Every data point carries
-    `deployment`, `project`, `organization`, `environment`, and `seed_status` attributes. Export is strictly fail-open
-    per connection and overall (a failing connection increments the scrape error count without blocking healthy
-    connections) and advances stored snapshots only after Maple accepts the batch so transient outages never lose
-    deltas.
-  - `convexTelemetry:syncDashboards` (scheduled hourly in `crons.ts`, with single-dashboard `convexTelemetry:syncDashboard`)
-    idempotently creates or updates the declared Maple dashboards via `maple`'s `dashboards` resource — the dedicated
-    **CI/CD Pipeline Metrics by Step** dashboard (`namespace: "cicd"`, key `cicd-pipeline-metrics`) and the organization
-    **Jive Observability** dashboard (`namespace: "jive-sh"`, key `jive-observability`), sharing one single-source-of-truth
-    CI/CD widget and variable definition. CI/CD duration panels report per-run p95 (`histogram_quantile(0.95, ...)` over
-    `sum_over_time(ci_step_duration_bucket[...])`) and average (`_sum / _count`) durations with explicit
-    `displayType: "hbar"` so Maple renders one end-of-range value per series without summing time buckets, and separate
-    top-level parent hooks (`step!~".*:.*"`) from granular sub-steps (`step=~".*:.*"`) to prevent double-counting.
-    Workflow Step Timings use `service_name="workflows"` average-duration queries over `workflow.step.wait_duration` and
-    `workflow.step.duration` (with `displayType: "hbar"` on the ranked breakdown panel). Each synced dashboard tracks
-    `dashboardId`, `immutableId`, `version`, `url`, `specHash`, and `syncedAt` in `observabilityDashboards` (`by_key`),
-    skips Maple API calls whenever `specHash` is unchanged, and fails open if `observability.dashboard` is not yet
-    enabled on the connection. In `src/index.ts`, `observabilityDashboards` (`dashboard`, `*`) grants `read` and `write`
-    to `admin` and `read` to `operators`.
-  - `convexTelemetry:syncMonitors` (scheduled hourly in `crons.ts`) idempotently creates or updates the declared Maple
-    alert monitors from `observabilityMonitorSpec.ts` via `maple`'s `monitors` resource — **Convex Usage Scrape
-    Failing** (`namespace: "jive-sh"`, key `convex-scrape-failing`) and **CI/CD Default-Branch Step Failures**
-    (`namespace: "cicd"`, key `cicd-default-branch-failures`). Each synced monitor tracks `monitorId`, `immutableId`,
-    `url`, `specHash`, and `syncedAt` in `observabilityMonitors` (`by_key`), skips Maple API calls whenever `specHash`
-    is unchanged, re-creates cleanly on 404/drift, revokes single-call ephemeral grants in `finally`, and fails open if
-    `observability.monitor` is not enabled on the connection. In `src/index.ts`, `observabilityMonitors` (`monitor`,
-    `*`) grants `read` and `write` to `admin` and `read` to `operators`.
 - `workflowView.ts` is what a member sees of the workflows, with their synced organization session: `list`, every
   installed workflow with its counts and registered package, and the reads the Jive app's diagram makes (`workflow`, `activityRuntime`, `counts`, `tasksAt`,
   `stepStats`, `stepRuns`, `task`), an owner's `setBudgets`, and the organization's spending limit: a member reads it
