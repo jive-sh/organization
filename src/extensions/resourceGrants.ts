@@ -28,6 +28,19 @@ export const repositoryDeployGrants: ReadonlyArray<RepositoryDeployGrantSpec> = 
     mount: "cloudflare",
     grants: [{ resourceType: "deployment", instance: "jive-edge", permission: "deploy" }],
   },
+  {
+    repository: "jive-sh/docs",
+    repositoryId: "1444982662",
+    mount: "cloudflare",
+    grants: [
+      { resourceType: "site", instance: "jive-sh/docs", permission: "publish" },
+      { resourceType: "site", instance: "jive-sh/docs", permission: "administer" },
+      { resourceType: "zone", instance: "jive.sh", permission: "read" },
+      // `domain-host.record` requires `*` until zone/hostname-scoped record grants exist (jive-sh/jive-resource-provider-domain-host#3).
+      { resourceType: "record", instance: "*", permission: "read" },
+      { resourceType: "record", instance: "*", permission: "write" },
+    ],
+  },
 ];
 
 /**

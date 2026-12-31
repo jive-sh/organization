@@ -413,8 +413,8 @@ describe("POST /connectors/github/webhook ingress & workflows:deliverResourceEve
   });
 });
 
-describe("jive-sh/edge Cloudflare deployment grant and dependencyUpdates git-host grants", () => {
-  test("declares jiveEdgeDeployment, edgeRepo, packageIndexRepo and syncs repository:1518534141 & workflow:dependencyUpdates grants", async () => {
+describe("jive-sh/edge and jive-sh/docs Cloudflare deploy grants and dependencyUpdates git-host grants", () => {
+  test("declares jiveEdgeDeployment, edgeRepo, packageIndexRepo and syncs edge, docs & dependencyUpdates grants", async () => {
     expect(validateOrganizationDefinition(organizationDefinition, Option.some(organization))).toEqual([]);
     expect(jiveEdgeDeployment.provider).toBe("backend-host");
     expect(jiveEdgeDeployment.resourceType).toBe("deployment");
@@ -427,6 +427,18 @@ describe("jive-sh/edge Cloudflare deployment grant and dependencyUpdates git-hos
       repositoryId: "1518534141",
       mount: "cloudflare",
       grants: [{ resourceType: "deployment", instance: "jive-edge", permission: "deploy" }],
+    });
+    expect(repositoryDeployGrants).toContainEqual({
+      repository: "jive-sh/docs",
+      repositoryId: "1444982662",
+      mount: "cloudflare",
+      grants: [
+        { resourceType: "site", instance: "jive-sh/docs", permission: "publish" },
+        { resourceType: "site", instance: "jive-sh/docs", permission: "administer" },
+        { resourceType: "zone", instance: "jive.sh", permission: "read" },
+        { resourceType: "record", instance: "*", permission: "read" },
+        { resourceType: "record", instance: "*", permission: "write" },
+      ],
     });
     expect(workflowResourceGrants).toContainEqual({
       workflow: "dependencyUpdates",
@@ -450,7 +462,12 @@ describe("jive-sh/edge Cloudflare deployment grant and dependencyUpdates git-hos
       "cloudflare",
       fakeConnectorSchema,
       makeFakeConnectorModules({
-        types: [{ provider: "backend-host", type: "deployment", permissions: ["deploy", "administer"] }],
+        types: [
+          { provider: "backend-host", type: "deployment", permissions: ["deploy", "administer"] },
+          { provider: "static-site-host", type: "site", permissions: ["preview", "publish", "administer"] },
+          { provider: "domain-host", type: "zone", permissions: ["read", "write"] },
+          { provider: "domain-host", type: "record", permissions: ["read", "write"] },
+        ],
         maybeReceive: Option.none(),
       }),
     );
@@ -491,7 +508,10 @@ describe("jive-sh/edge Cloudflare deployment grant and dependencyUpdates git-hos
       }
     >("teams:syncResourceGrants");
     const syncResult = await t.action(syncResourceGrantsRef, {});
-    expect(syncResult.repositoryGrants).toEqual([{ holder: "repository:1518534141", mount: "cloudflare", connection: cfConn, grants: 1 }]);
+    expect(syncResult.repositoryGrants).toEqual([
+      { holder: "repository:1518534141", mount: "cloudflare", connection: cfConn, grants: 1 },
+      { holder: "repository:1444982662", mount: "cloudflare", connection: cfConn, grants: 5 },
+    ]);
     expect(syncResult.workflowGrants).toEqual([{ holder: workflowHolder("dependencyUpdates"), mount: "github", connection: ghConn, grants: 6 }]);
 
     const edgeGrants = await t.query(componentOf("cloudflare").connection.readGrants, {
@@ -499,6 +519,18 @@ describe("jive-sh/edge Cloudflare deployment grant and dependencyUpdates git-hos
       holder: "repository:1518534141",
     });
     expect(edgeGrants).toEqual([{ resourceType: "deployment", instance: "jive-edge", permission: "deploy" }]);
+
+    const docsGrants = await t.query(componentOf("cloudflare").connection.readGrants, {
+      connection: cfConn,
+      holder: "repository:1444982662",
+    });
+    expect(docsGrants).toEqual([
+      { resourceType: "site", instance: "jive-sh/docs", permission: "publish" },
+      { resourceType: "site", instance: "jive-sh/docs", permission: "administer" },
+      { resourceType: "zone", instance: "jive.sh", permission: "read" },
+      { resourceType: "record", instance: "*", permission: "read" },
+      { resourceType: "record", instance: "*", permission: "write" },
+    ]);
 
     const workflowGrants = await t.query(componentOf("github").connection.readGrants, {
       connection: ghConn,
