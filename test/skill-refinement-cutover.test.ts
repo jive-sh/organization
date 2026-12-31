@@ -199,8 +199,6 @@ async function fixture(direction: "upgrade" | "rollback" = "upgrade", legacy: ty
     read: (task: string): Promise<unknown> => t.query(component.tasks.get, { task }),
     counts: () => t.query(component.workflows.counts, { workflow }),
     registered: (): Promise<unknown> => t.query(component.workflows.get, { workflow }),
-    /** What the platform lists for an upgrade of these lines, or null. */
-    pending: (lines: ReadonlyArray<string>): Promise<unknown> => t.query(component.places.pendingForUpgrade, { workflow, lines: [...lines] }),
   };
 }
 
@@ -542,7 +540,7 @@ const waitingRoutes = [
   ["ab", "written", "judge", 1],
 ] as const;
 
-// The release check reads file references. The worker checks each file's content before replay.
+/** A task that has begun and waits on a line past its entry, with all the fields and files its next step reads. */
 function pendingInput(step: string, endState: string, next: string, index: number) {
   const key = "item-" + index;
   const sha = "a".repeat(64);
@@ -587,63 +585,39 @@ function pendingInput(step: string, endState: string, next: string, index: numbe
   };
 }
 
-test("registering 0.11.0 leaves all 87 compatible 0.8 queue entries in place, including delayed retries", async () => {
+test("87 begun tasks, delayed retries included, hold the change, stay as they were, and go on with the registered worker", async () => {
   const f = await fixture();
-  expect(await f.registered()).toMatchObject({ version: "eb7880a6" });
   await f.t.mutation(f.component.workflows.setPaused, { workflow, paused: true });
   const owner = await f.t.query(f.component.tasks.migrationOwner, { workflow });
-  const lines = Array.empty<string>();
+  const begun = Array.empty<string>();
   let index = 0;
   const now = Date.now();
   for (const [step, endState, next, count] of waitingRoutes) {
-    lines.push(lineIdOf({ from: { step, endState }, to: { step: next } }));
     for (let i = 0; i < count; i++) {
-      await f.t.mutation(f.component.tasks.importTask, {
-        owner,
-        ...pendingInput(step, endState, next, index++),
-        notBefore: now + 3_600_000,
-      });
+      begun.push(await f.t.mutation(f.component.tasks.importTask, { owner, ...pendingInput(step, endState, next, index++), notBefore: now + 3_600_000 }));
     }
   }
-  const snapshot = () => f.pending(lines);
-  const before = await snapshot();
-  expect(before).toHaveLength(87);
+  expect(begun).toHaveLength(87);
   await f.t.mutation(f.component.workflows.setPaused, { workflow, paused: false });
   const entry = await f.create("task");
   await f.tick();
-  const timer = await f.queued("requeueDue");
-  expect(timer).toHaveLength(1);
-  await f.change();
-  expect(await f.registered()).toMatchObject({ package: { version: version } });
-  expect(await snapshot()).toEqual(before);
-  expect(at(await f.queued("calibrate"), 0, "task")).toBe(entry);
-  expect(await f.queued("requeueDue")).toEqual(timer);
-  expect(await f.takeOffering("draft", version, offers)).toBeNull();
-  setSystemTime(now + 3_600_001);
-  await syncEvent(f.t, { kind: "heartbeat" });
-  expect(at(await f.takeOffering("draft", version, offers), "task", "id")).toBe(at(before, 0, "task"));
-}, 30_000);
-
-test("one incompatible checkpoint holds the whole 0.8 registration and preserves every queue", async () => {
-  const f = await fixture();
-  await f.t.mutation(f.component.workflows.setPaused, { workflow, paused: true });
-  const owner = await f.t.query(f.component.tasks.migrationOwner, { workflow });
-  const good = pendingInput("classify", "classified", "draft", 0);
-  const bad = pendingInput("ab", "written", "judge", 1);
-  bad.files = bad.files.filter((file) => file.name !== "replies.json");
-  for (const input of [good, bad]) await f.t.mutation(f.component.tasks.importTask, { owner, ...input });
   const snapshot = async () => ({
-    registration: await f.registered(),
+    tasks: await Promise.all(begun.map((task) => f.read(task))),
     counts: await f.counts(),
-    workers: await f.workerState(),
-    owner: await f.t.query(f.component.tasks.migrationOwner, { workflow }),
-    queues: await f.pending([good.at.line, bad.at.line]),
+    entry: await f.queued("calibrate"),
+    timer: await f.queued("requeueDue"),
   });
   const before = await snapshot();
+  expect(at(before.entry, 0, "task")).toBe(entry);
+  expect(before.timer).toHaveLength(1);
   await expect(f.change()).rejects.toThrow("SkillRefinementInProgress");
   expect(await f.registered()).toMatchObject({ package: { version: "0.8.0" } });
   expect(await snapshot()).toEqual(before);
-});
+  setSystemTime(now + 3_600_001);
+  await syncEvent(f.t, { kind: "heartbeat" });
+  expect(await f.takeOffering("draft", version, offers)).toBeNull();
+  expect(Option.some(at(await f.takeAs("draft", "0.8.0"), "task", "id"))).toEqual(Array.head(begun));
+}, 30_000);
 
 test("Install stays on its original worker even when the ranked fields and file references are valid", async () => {
   const f = await fixture();

@@ -1,5 +1,5 @@
 import { componentsGeneric } from "convex/server";
-import { machineLaunchUses, teamAuth, workflowFunctions } from "jive-abstract-organization/app/index.js";
+import { machineLaunchUses, teamAuth, twoFactorAuth, workflowFunctions } from "jive-abstract-organization/app/index.js";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import { connectors, organization, workerModelResources, workflowNames } from "./installed";
 import { workflows } from "./installedWorkflows";
@@ -7,18 +7,16 @@ import { organizationDefinition } from "./organizationDefinition";
 import { guardedRegistration } from "./skillRefinementRegistration";
 
 /**
- * The functions over the organization's workflows: registering them, giving out their work, binding their resources to
- * its connectors' connections and reading them. Each deploy runs `register` after its push. Every one is internal, so
- * only the deployment's own key reaches it, except `requirements`, which answers a member of the organization with what
- * each workflow's declared resources are bound to. `resourceOfRun` and `callResource` are what a worker's
- * `resourceCall` reaches a connector through, for a step's declared resource; `recordSpendingReading` is where a reading
- * of what the organization has spent is recorded for its spending limit. The definitions come from
- * `installedWorkflows.ts`, and the names `convex.config.ts` installed components under from `installed.ts`; a
- * definition naming another workflow than those is refused.
+ * The module jive-abstract-organization generates, with two changes. `registerOne` holds a change of Skill refinement's
+ * version while any of its tasks has begun (`guardedRegistration`); the platform's own is `registerDefinition`.
+ * `bindResource` stays for `computeProof.ts`, which binds one resource at a time.
  */
 export const {
+  list,
   requirements,
-  modelGroups,
+  checkNeeds,
+  bind,
+  unbind,
   register,
   registerOne: registerDefinition,
   remove,
@@ -31,11 +29,13 @@ export const {
   resourceRequirements,
   createTask,
   deliverResourceEvent,
+  timerTurnDue,
   moveToFront,
   requeueTask,
   setTaskFields,
   task,
   counts,
+  modelGroups,
   installedWorkflows,
   tasksAt,
   stepStats,
@@ -43,7 +43,6 @@ export const {
   budgets,
   spendingLimit,
   recordSpendingReading,
-  timerTurnDue,
   take,
   waiting,
   reportModels,
@@ -59,17 +58,19 @@ export const {
   sweepSubWorkflowTasks,
   resourceOfRun,
   callResource,
+  _platformCallResource,
   bindingImmutableIds,
 } = workflowFunctions(
   {
     workflowNames,
     workflows,
-    workerModelResources,
     components: componentsGeneric(),
     connectors: { organization, installed: connectors },
+    workerModelResources,
     otherUses: [machineLaunchUses],
   },
   teamAuth(organizationDefinition.policy),
+  twoFactorAuth(organizationDefinition.twoFactorPolicy),
 );
 
 export const registerOne = guardedRegistration(skillRefinement);

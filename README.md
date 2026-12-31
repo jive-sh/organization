@@ -44,16 +44,12 @@ or the organization runs it (self-hosted), as the organization chose when it was
     the item's place in its queue until the service's reset.
     Deploy the organization before starting a 0.11.0 worker. Each `workers:take` checks
     `packageVersions.skillRefinement` against the registered package. Feedback, rerun requests and timer turns
-    can wait through a change of version. For the deployed 0.8.0 graph (`eb7880a6`) and 0.9.1/0.9.2 graph (`6a966b81`), registration of
-    0.11.0 also accepts first-round entries from Classify to Draft, Draft to Choose or back to Draft,
-    Choose to Retire, Retire to A/B and A/B to Judge, and, for 0.9.1 and 0.9.2 alone, the six kinds that `KINDS` in
-    `src/convex/skillRefinementUpgrade.ts` names: Calibrate judge to Classify, Judge back to Draft, and in the second
-    round Draft or Retire to A/B and A/B to Judge. It checks each task's fields and file references in
-    the registration transaction. The worker checks the saved file contents against their hashes on replay.
-    A missing input, an unknown queue, a running or interrupted step, or a queue too large to check stops
-    the upgrade. Both releases record example sources in the Install checkpoint. Registration sees only file
-    references, so an old Install entry must finish on its original worker before the upgrade.
-    A matching 0.8.0 worker can finish those tasks while registration is held. The older 0.7.0 worker
+    still on their entry line can wait through a change of version. Any task that has begun holds it: a running or
+    interrupted step, or a task on any line past its entry, makes `registerOne` refuse another version
+    (`SkillRefinementInProgress`, `src/convex/skillRefinementRegistration.ts`), because only a worker of the
+    registered version takes its steps and the platform never checks that another version can read what an earlier
+    one stored. Skill refinement then keeps its registration, every other workflow still registers, and the deploy
+    fails naming the hold. A matching worker of the registered version can finish those tasks while registration is held. The older 0.7.0 worker
     needs `src/recovery/skillRefinement.ts` to report its version. Neither may start a fresh pass during the upgrade.
     Re-run the normal deployment when those tasks finish so registration completes and compute launches resume.
     Before rolling back, finish any active or interrupted work on the current worker and retain both the
@@ -70,7 +66,8 @@ or the organization runs it (self-hosted), as the organization chose when it was
     evaluates that config within one second on every push, so it loads none of the workflows' code
     (jive-abstract-organization 0.23.0). `installedWorkflows.ts` holds the
     definitions, which only the modules that run workflows import (`workflows.ts`, `workflowView.ts` and
-    `computeLauncher.ts`). `workflows.ts` makes the internal functions over them, refusing definitions that name other
+    `computeLauncher.ts`). `workflows.ts` is the module jive-abstract-organization generates, with Skill refinement's
+    version hold as `registerOne` and `bindResource` kept, and makes the functions over them, refusing definitions that name other
     workflows than `installed.ts` does, with the hooks that hand a task to a sub-workflow (`startSubWorkflowTasks`,
     `subWorkflowTaskEnded`, `sweepSubWorkflowTasks`) and `emitStepTelemetry`, which emits workflow step wait and
     execution timing metrics fail-open to the organization's connected observability connector (`maple`) under the
