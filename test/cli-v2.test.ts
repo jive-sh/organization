@@ -817,8 +817,9 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
   expect(deployCallerResp.status).toBe(200);
   expect(await deployCallerResp.json()).toEqual({ status: "allowed", kind: "job", holder: "repository:1001" });
 
-  // 6. Verified CI job ingesting `cicd` metrics gets a scoped single-call grant that is revoked after the call.
+  // 6. Verified CI job ingesting `cicd` metrics is temporarily refused before touching connector grants or metrics.
   allowLog.length = 0;
+  const metricCallsBeforePause = metricCalls.length;
   const cicdIngestResp = await t.fetch(CI_ON_PATH, {
     method: "POST",
     headers: { Authorization: `Bearer ${narrowToken}` },
@@ -830,20 +831,10 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
     }),
   });
   expect(cicdIngestResp.status).toBe(200);
-  expect(await cicdIngestResp.json()).toMatchObject({
-    status: "answered",
-    connection: { ref: "maple.default", source: "binding" },
-    result: { status: "accepted", count: 1 },
+  expect(await cicdIngestResp.json()).toEqual({
+    status: "refused",
+    reason: "CI metric telemetry is temporarily paused.",
   });
-  expect(allowLog).toEqual([
-    {
-      holder: expect.stringMatching(/^ci-telemetry:/),
-      grants: [{ resourceType: "metric", instance: "cicd", permission: "ingest" }],
-    },
-    {
-      holder: expect.stringMatching(/^ci-telemetry:/),
-      grants: [],
-    },
-  ]);
-  expect(lastCallerOf(metricCalls)).toEqual(Option.some({ holder: expect.stringMatching(/^ci-telemetry:/), organization }));
+  expect(allowLog).toEqual([]);
+  expect(metricCalls).toHaveLength(metricCallsBeforePause);
 });

@@ -49,8 +49,9 @@ phase=release
 jq -e --arg c "$attachment" --arg p "$pool" '
   [.jive.organization.namedResources[] | select(.name == "computeCheckWorkers")] ==
     [{name:"computeCheckWorkers",provider:"compute",resourceType:"worker",id:$p,connector:("digitalocean." + ($c | ltrimstr("computeDigitalOcean:")))}]' package.json >/dev/null
-# Each package this path runs is installed at the version its owner pins, so a stale install stops here. A package that
-# another one brings is in that one's own folder where the top level holds another version.
+# Each package this path runs is installed at the version its owner pins (or that root package.json overrides), so a
+# stale install stops here. A package that another one brings is in that one's own folder where the top level holds
+# another version.
 pins=()
 for package in @jive-sh/workflow-platform jive-abstract-organization jive-connector-digitalocean jive-resource-provider-compute \
   jive-agentic-workflow-{skill-refinement,command-doc-maintenance,comment-answering,compute-check}; do
@@ -64,7 +65,11 @@ for brought in "jive-connector-digitalocean jive-abstract-connector" "jive-resou
 done
 for pin in "${pins[@]}"; do
   read -r package dir manifest <<<"$pin"
-  version=$(jq -er --arg p "$package" '.dependencies[$p]' "$manifest")
+  version=$(jq -ser --arg p "$package" '
+    select(length == 2 and (.[1].overrides == null or (.[1].overrides | type) == "object")) |
+    (.[0].dependencies[$p] | select(type == "string")) as $declared |
+    (.[1].overrides // {}) as $overrides |
+    (if ($overrides | has($p)) then $overrides[$p] else $declared end) | select(type == "string")' "$manifest" package.json)
   jq -e --arg p "$package" --arg v "$version" '.name == $p and .version == $v' "$dir/package.json" >/dev/null
 done
 

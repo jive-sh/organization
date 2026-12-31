@@ -3,7 +3,7 @@
   "license": "MIT",
   "name": "jive-sh-organization",
   "description": "The jive-sh organization: its Convex server, which installs its connectors and workflows, deployed to the organization's Convex server on Jive.",
-  "version": "0.62.2",
+  "version": "0.62.3",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -11,7 +11,7 @@
     "@jive-sh/workflow-platform": "6.13.0",
     "convex": "1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-organization": "0.98.0",
+    "jive-abstract-organization": "0.102.1",
     "jive-agentic-workflow-command-doc-maintenance": "0.6.0",
     "jive-agentic-workflow-comment-answering": "0.9.4",
     "jive-agentic-workflow-compute-check": "0.10.0",
@@ -45,6 +45,12 @@
     "typecheck": "bun run prepare:legacy && tsc --noEmit -p tsconfig.json",
     "test": "bun run prepare:legacy && bun test && bun test ./test/deploy.local.ts",
     "prepare:legacy": "bun install --cwd ci/legacy --frozen-lockfile --ignore-scripts && bun ci/prepare-legacy.ts"
+  },
+  "overrides": {
+    "jive-abstract-backend-convex": "0.16.0",
+    "jive-abstract-connector": "0.33.0",
+    "jive-abstract-library": "0.36.1",
+    "jive-abstract-resource-provider": "0.14.0"
   },
   "jive": {
     "organization": {

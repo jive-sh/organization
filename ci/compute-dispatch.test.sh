@@ -149,6 +149,15 @@ done
     stopped "$check"
     stopped "$warm"
   done
+  if jq -e '(.overrides | type) == "object" and (.overrides | has("jive-abstract-connector"))' "$work/package.json" >/dev/null; then
+    for changed in '.overrides["jive-abstract-connector"]="0.0.1"' '.overrides["jive-abstract-connector"] |= "^" + .' \
+      '.overrides["jive-abstract-connector"]=null'; do
+      jq "$changed" "$work/package.json" > package.json
+      stopped "$readback"
+      stopped "$check"
+      stopped "$warm"
+    done
+  fi
   cp "$work/package.json" package.json
   stopped "$readback" expect-stub
   # The key is masked before anything else is printed. What the CLI prints, on any channel, reaches neither the log
