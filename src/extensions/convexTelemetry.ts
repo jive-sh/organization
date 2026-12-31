@@ -22,7 +22,7 @@ import {
   type PreviousDeploymentSnapshot,
 } from "./convexTelemetryModel";
 import { organization } from "./installed";
-import { JIVE_OBSERVABILITY_DASHBOARD_KEY, JIVE_OBSERVABILITY_DASHBOARD_TAG, jiveObservabilityDashboardSpec } from "./observabilityDashboardSpec";
+import { hashDashboardSpec, JIVE_OBSERVABILITY_DASHBOARD_KEY, managedObservabilityDashboards, type ManagedDashboardSpec } from "./observabilityDashboardSpec";
 import { internalReference } from "./references";
 import type schema from "./schema";
 
@@ -56,6 +56,7 @@ const StoredDashboardAnswer = Schema.Union([
     immutableId: Schema.String,
     version: Schema.Number,
     url: Schema.OptionFromNullOr(Schema.String),
+    specHash: Schema.OptionFromOptionalKey(Schema.String),
     syncedAt: Schema.Number,
   }),
   Schema.Struct({ found: Schema.Literal(false) }),
@@ -211,6 +212,7 @@ export const storedDashboard = internalQuery({
       immutableId: v.string(),
       version: v.number(),
       url: v.union(v.string(), v.null()),
+      specHash: v.optional(v.string()),
       syncedAt: v.number(),
     }),
     v.object({ found: v.literal(false) }),
@@ -232,6 +234,7 @@ export const storedDashboard = internalQuery({
         immutableId: row.immutableId,
         version: row.version,
         ...encodeNullableUrl({ url: Option.fromNullOr(row.url) }),
+        ...Option.match(Option.fromUndefinedOr(row.specHash), { onNone: () => ({}), onSome: (specHash) => ({ specHash }) }),
         syncedAt: row.syncedAt,
       }),
     });
@@ -247,6 +250,7 @@ export const recordDashboard = internalMutation({
     immutableId: v.string(),
     version: v.number(),
     url: v.union(v.string(), v.null()),
+    specHash: v.string(),
     syncedAt: v.number(),
   },
   returns: v.null(),
@@ -448,22 +452,235 @@ export const collectAndEmit = internalAction({
   },
 });
 
+type DashboardSyncOutcome =
+  | {
+      readonly key: string;
+      readonly namespace: string;
+      readonly status: "synced";
+      readonly action: "created" | "updated" | "unchanged";
+      readonly dashboardId: string;
+      readonly immutableId: string;
+      readonly version: number;
+      readonly maybeUrl: Option.Option<string>;
+    }
+  | {
+      readonly key: string;
+      readonly namespace: string;
+      readonly status: "failedOpen";
+      readonly reason: string;
+    };
+
+const dashboardSyncOutcomeValidator = v.union(
+  v.object({
+    key: v.string(),
+    namespace: v.string(),
+    status: v.literal("synced"),
+    action: v.union(v.literal("created"), v.literal("updated"), v.literal("unchanged")),
+    dashboardId: v.string(),
+    immutableId: v.string(),
+    version: v.number(),
+    url: v.union(v.string(), v.null()),
+  }),
+  v.object({
+    key: v.string(),
+    namespace: v.string(),
+    status: v.literal("failedOpen"),
+    reason: v.string(),
+  }),
+);
+
+function changesFromSpec(spec: DashboardSpec, expectedVersion: number): DashboardChanges {
+  return {
+    name: spec.name,
+    ...Option.match(Option.fromUndefinedOr(spec.description), { onNone: () => ({}), onSome: (description) => ({ description }) }),
+    ...Option.match(Option.fromUndefinedOr(spec.tags), { onNone: () => ({}), onSome: (tags) => ({ tags }) }),
+    ...Option.match(Option.fromUndefinedOr(spec.timeRange), { onNone: () => ({}), onSome: (timeRange) => ({ timeRange }) }),
+    ...Option.match(Option.fromUndefinedOr(spec.refreshIntervalSeconds), {
+      onNone: () => ({}),
+      onSome: (refreshIntervalSeconds) => ({ refreshIntervalSeconds }),
+    }),
+    ...Option.match(Option.fromUndefinedOr(spec.sections), { onNone: () => ({}), onSome: (sections) => ({ sections }) }),
+    ...Option.match(Option.fromUndefinedOr(spec.variables), { onNone: () => ({}), onSome: (variables) => ({ variables }) }),
+    widgets: spec.widgets,
+    expectedVersion,
+  };
+}
+
 /**
- * Idempotently creates or updates the canonical Jive Observability Maple dashboard via `jive-connector-maple`.
+ * Reconciles one declared Maple dashboard against `observabilityDashboards` by `specHash`.
  *
- * Strictly fail-open: never throws if Maple is unconnected or unreachable. Discovers existing dashboards
- * tagged `jive-observability` before creating so repeated runs never duplicate dashboards.
+ * Skips all Maple API calls when the stored `specHash` and `namespace` match the current spec.
+ * Never throws; any refusal (including `"Dashboards isn't enabled on this connection"`) or network
+ * failure returns `failedOpen` after revoking its single-call ephemeral grant.
  */
-export const syncDashboard = internalAction({
+async function reconcileOneDashboard(
+  ctx: Pick<GenericActionCtx<Model>, "runQuery" | "runMutation" | "runAction">,
+  input: {
+    readonly maple: MapleComponent;
+    readonly connection: string;
+    readonly entry: ManagedDashboardSpec;
+  },
+): Promise<DashboardSyncOutcome> {
+  const { maple, connection, entry } = input;
+  const { key, tag, spec } = entry;
+  const namespace = spec.namespace;
+
+  try {
+    const specHash = await hashDashboardSpec(spec);
+    const storedRaw = await ctx.runQuery(internalReference<"query">("convexTelemetry:storedDashboard"), { key });
+    const maybeStored = Option.flatMap(Schema.decodeUnknownOption(StoredDashboardAnswer)(storedRaw), (answer) =>
+      answer.found ? Option.some(answer) : Option.none(),
+    );
+
+    if (Option.isSome(maybeStored) && maybeStored.value.namespace === namespace && Option.exists(maybeStored.value.specHash, (hash) => hash === specHash)) {
+      return {
+        key,
+        namespace,
+        status: "synced",
+        action: "unchanged",
+        dashboardId: maybeStored.value.dashboardId,
+        immutableId: maybeStored.value.immutableId,
+        version: maybeStored.value.version,
+        maybeUrl: maybeStored.value.url,
+      };
+    }
+
+    const persist = async (resource: DashboardResource, action: "created" | "updated"): Promise<DashboardSyncOutcome> => {
+      const maybeUrl = Option.fromNullOr(resource.url);
+      await ctx.runMutation(internalReference<"mutation">("convexTelemetry:recordDashboard"), {
+        key,
+        namespace,
+        dashboardId: resource.id,
+        immutableId: resource.immutableId,
+        version: resource.version,
+        ...encodeNullableUrl({ url: maybeUrl }),
+        specHash,
+        syncedAt: Date.now(),
+      });
+      return {
+        key,
+        namespace,
+        status: "synced",
+        action,
+        dashboardId: resource.id,
+        immutableId: resource.immutableId,
+        version: resource.version,
+        maybeUrl,
+      };
+    };
+
+    if (Option.isSome(maybeStored) && maybeStored.value.namespace === namespace) {
+      const storedId = maybeStored.value.dashboardId;
+      const storedVersion = maybeStored.value.version;
+      const updated = await withMapleGrant(
+        ctx,
+        {
+          maple,
+          connection,
+          operation: "dashboard-update",
+          grant: { resourceType: "dashboard", instance: storedId, permission: "write" },
+        },
+        (caller) =>
+          ctx.runAction(maple.dashboards.update, {
+            connection,
+            caller,
+            id: storedId,
+            changes: changesFromSpec(spec, storedVersion),
+          }),
+      );
+      if (updated.status === "ready") return await persist(updated.resource, "updated");
+      if (updated.status === "refused" && !updated.reason.includes("version changed concurrently")) {
+        return { key, namespace, status: "failedOpen", reason: `Maple dashboard update refused: ${updated.reason}` };
+      }
+      // `missing` or optimistic-concurrency conflict falls through to tag-based list/update reconciliation below.
+    }
+
+    // jive-abstract-connector's `list` handler requires EVERY_INSTANCE ("*") with read permission;
+    // this grant is strictly read-only (never "*" write) and revoked immediately in `finally`.
+    const listed = await withMapleGrant(
+      ctx,
+      {
+        maple,
+        connection,
+        operation: "dashboard-list",
+        grant: { resourceType: "dashboard", instance: "*", permission: "read" },
+      },
+      (caller) =>
+        ctx.runAction(maple.dashboards.list, {
+          connection,
+          caller,
+          parent: { namespace },
+        }),
+    );
+    if (listed.status === "refused") {
+      return { key, namespace, status: "failedOpen", reason: `Maple dashboard list refused: ${listed.reason}` };
+    }
+    const maybeExisting = Arr.findFirst(listed.resources, (dashboard) => dashboard.tags.includes(tag));
+    if (Option.isSome(maybeExisting)) {
+      const existingId = maybeExisting.value.id;
+      const existingVersion = maybeExisting.value.version;
+      const updated = await withMapleGrant(
+        ctx,
+        {
+          maple,
+          connection,
+          operation: "dashboard-update",
+          grant: { resourceType: "dashboard", instance: existingId, permission: "write" },
+        },
+        (caller) =>
+          ctx.runAction(maple.dashboards.update, {
+            connection,
+            caller,
+            id: existingId,
+            changes: changesFromSpec(spec, existingVersion),
+          }),
+      );
+      if (updated.status === "ready") return await persist(updated.resource, "updated");
+      return {
+        key,
+        namespace,
+        status: "failedOpen",
+        reason: updated.status === "refused" ? `Maple dashboard update refused: ${updated.reason}` : "Maple dashboard disappeared during update.",
+      };
+    }
+
+    const created = await withMapleGrant(
+      ctx,
+      {
+        maple,
+        connection,
+        operation: "dashboard-create",
+        grant: { resourceType: "dashboard", instance: namespace, permission: "write" },
+      },
+      (caller) =>
+        ctx.runAction(maple.dashboards.create, {
+          connection,
+          caller,
+          spec,
+        }),
+    );
+    if (created.status === "refused") {
+      return { key, namespace, status: "failedOpen", reason: `Maple dashboard create refused: ${created.reason}` };
+    }
+    return await persist(created.resource, "created");
+  } catch (error) {
+    return { key, namespace, status: "failedOpen", reason: `Maple dashboard sync failed open: ${reasonOf(error)}` };
+  }
+}
+
+/**
+ * Durable scheduled reconciler: idempotently creates or updates every declared Maple observability
+ * dashboard (`cicd-pipeline-metrics` and `jive-observability`) when its `specHash` changes.
+ *
+ * Strictly fail-open: never throws if Maple is unconnected, unreachable, or lacks the
+ * `observability.dashboard` resource enabled on the connection.
+ */
+export const syncDashboards = internalAction({
   args: {},
   returns: v.union(
     v.object({
-      status: v.literal("synced"),
-      action: v.union(v.literal("created"), v.literal("updated")),
-      dashboardId: v.string(),
-      immutableId: v.string(),
-      version: v.number(),
-      url: v.union(v.string(), v.null()),
+      status: v.literal("reconciled"),
+      dashboards: v.array(dashboardSyncOutcomeValidator),
     }),
     v.object({
       status: v.literal("skipped"),
@@ -488,143 +705,87 @@ export const syncDashboard = internalAction({
         return { status: "skipped" as const, reason: "No active Maple connection for this organization." };
       }
       const connection = maybeMapleConnection.value;
+      const encodeOutcome = (outcome: DashboardSyncOutcome) =>
+        outcome.status === "failedOpen"
+          ? outcome
+          : {
+              key: outcome.key,
+              namespace: outcome.namespace,
+              status: outcome.status,
+              action: outcome.action,
+              dashboardId: outcome.dashboardId,
+              immutableId: outcome.immutableId,
+              version: outcome.version,
+              ...encodeNullableUrl({ url: outcome.maybeUrl }),
+            };
+      const dashboards = [];
+      for (const entry of managedObservabilityDashboards(organization)) {
+        dashboards.push(encodeOutcome(await reconcileOneDashboard(ctx, { maple, connection, entry })));
+      }
+      return { status: "reconciled" as const, dashboards };
+    } catch (error) {
+      return { status: "failedOpen" as const, reason: `Maple dashboard reconciliation failed open: ${reasonOf(error)}` };
+    }
+  },
+});
 
-      const spec = jiveObservabilityDashboardSpec(organization);
-      const storedRaw = await ctx.runQuery(internalReference<"query">("convexTelemetry:storedDashboard"), {
-        key: JIVE_OBSERVABILITY_DASHBOARD_KEY,
-      });
-      const maybeStored = Option.flatMap(Schema.decodeUnknownOption(StoredDashboardAnswer)(storedRaw), (answer) =>
-        answer.found ? Option.some(answer) : Option.none(),
-      );
+/**
+ * Idempotently creates or updates one declared Maple dashboard by logical key (defaulting to
+ * `jive-observability`) via `jive-connector-maple`.
+ *
+ * Strictly fail-open: never throws if Maple is unconnected or unreachable. Skips no-op updates when
+ * `specHash` is unchanged and discovers existing dashboards by tag before creating.
+ */
+export const syncDashboard = internalAction({
+  args: { key: v.optional(v.string()) },
+  returns: v.union(
+    v.object({
+      status: v.literal("synced"),
+      action: v.union(v.literal("created"), v.literal("updated"), v.literal("unchanged")),
+      dashboardId: v.string(),
+      immutableId: v.string(),
+      version: v.number(),
+      url: v.union(v.string(), v.null()),
+    }),
+    v.object({
+      status: v.literal("skipped"),
+      reason: v.string(),
+    }),
+    v.object({
+      status: v.literal("failedOpen"),
+      reason: v.string(),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const maybeMaple = mapleComponent();
+    if (Option.isNone(maybeMaple)) {
+      return { status: "skipped" as const, reason: "Maple connector component is not mounted." };
+    }
+    const maple = maybeMaple.value;
+    const requestedKey = Option.getOrElse(Option.fromUndefinedOr(args.key), () => JIVE_OBSERVABILITY_DASHBOARD_KEY);
+    const maybeEntry = Arr.findFirst(managedObservabilityDashboards(organization), (entry) => entry.key === requestedKey);
+    if (Option.isNone(maybeEntry)) {
+      return { status: "failedOpen" as const, reason: `Unknown managed Maple dashboard key "${requestedKey}".` };
+    }
 
-      const changesFromSpec = (expectedVersion: number): DashboardChanges => ({
-        name: spec.name,
-        ...Option.match(Option.fromUndefinedOr(spec.description), { onNone: () => ({}), onSome: (description) => ({ description }) }),
-        ...Option.match(Option.fromUndefinedOr(spec.tags), { onNone: () => ({}), onSome: (tags) => ({ tags }) }),
-        ...Option.match(Option.fromUndefinedOr(spec.timeRange), { onNone: () => ({}), onSome: (timeRange) => ({ timeRange }) }),
-        ...Option.match(Option.fromUndefinedOr(spec.refreshIntervalSeconds), {
-          onNone: () => ({}),
-          onSome: (refreshIntervalSeconds) => ({ refreshIntervalSeconds }),
-        }),
-        ...Option.match(Option.fromUndefinedOr(spec.sections), { onNone: () => ({}), onSome: (sections) => ({ sections }) }),
-        ...Option.match(Option.fromUndefinedOr(spec.variables), { onNone: () => ({}), onSome: (variables) => ({ variables }) }),
-        widgets: spec.widgets,
-        expectedVersion,
-      });
-
-      const persist = async (resource: DashboardResource, action: "created" | "updated") => {
-        const maybeUrl = Option.fromNullOr(resource.url);
-        await ctx.runMutation(internalReference<"mutation">("convexTelemetry:recordDashboard"), {
-          key: JIVE_OBSERVABILITY_DASHBOARD_KEY,
-          namespace: organization,
-          dashboardId: resource.id,
-          immutableId: resource.immutableId,
-          version: resource.version,
-          ...encodeNullableUrl({ url: maybeUrl }),
-          syncedAt: Date.now(),
-        });
-        return {
-          status: "synced" as const,
-          action,
-          dashboardId: resource.id,
-          immutableId: resource.immutableId,
-          version: resource.version,
-          ...encodeNullableUrl({ url: maybeUrl }),
-        };
+    try {
+      const mapleAccounts = await ctx.runQuery(maple.connection.forOrganization, { organization });
+      const maybeMapleConnection = Option.map(Arr.head(mapleAccounts), ({ connection }) => connection);
+      if (Option.isNone(maybeMapleConnection)) {
+        return { status: "skipped" as const, reason: "No active Maple connection for this organization." };
+      }
+      const outcome = await reconcileOneDashboard(ctx, { maple, connection: maybeMapleConnection.value, entry: maybeEntry.value });
+      if (outcome.status === "failedOpen") {
+        return { status: "failedOpen" as const, reason: outcome.reason };
+      }
+      return {
+        status: "synced" as const,
+        action: outcome.action,
+        dashboardId: outcome.dashboardId,
+        immutableId: outcome.immutableId,
+        version: outcome.version,
+        ...encodeNullableUrl({ url: outcome.maybeUrl }),
       };
-
-      if (Option.isSome(maybeStored)) {
-        const storedId = maybeStored.value.dashboardId;
-        const storedVersion = maybeStored.value.version;
-        const updated = await withMapleGrant(
-          ctx,
-          {
-            maple,
-            connection,
-            operation: "dashboard-update",
-            grant: { resourceType: "dashboard", instance: storedId, permission: "write" },
-          },
-          (caller) =>
-            ctx.runAction(maple.dashboards.update, {
-              connection,
-              caller,
-              id: storedId,
-              changes: changesFromSpec(storedVersion),
-            }),
-        );
-        if (updated.status === "ready") return await persist(updated.resource, "updated");
-        if (updated.status === "refused") {
-          return { status: "failedOpen" as const, reason: `Maple dashboard update refused: ${updated.reason}` };
-        }
-        // `missing` falls through to list/create reconciliation below.
-      }
-
-      // jive-abstract-connector's `list` handler requires EVERY_INSTANCE ("*") with read permission;
-      // this grant is strictly read-only (never "*" write) and revoked immediately in `finally`.
-      const listed = await withMapleGrant(
-        ctx,
-        {
-          maple,
-          connection,
-          operation: "dashboard-list",
-          grant: { resourceType: "dashboard", instance: "*", permission: "read" },
-        },
-        (caller) =>
-          ctx.runAction(maple.dashboards.list, {
-            connection,
-            caller,
-            parent: { namespace: organization },
-          }),
-      );
-      if (listed.status === "refused") {
-        return { status: "failedOpen" as const, reason: `Maple dashboard list refused: ${listed.reason}` };
-      }
-      const maybeExisting = Arr.findFirst(listed.resources, (dashboard) => dashboard.tags.includes(JIVE_OBSERVABILITY_DASHBOARD_TAG));
-      if (Option.isSome(maybeExisting)) {
-        const existingId = maybeExisting.value.id;
-        const existingVersion = maybeExisting.value.version;
-        const updated = await withMapleGrant(
-          ctx,
-          {
-            maple,
-            connection,
-            operation: "dashboard-update",
-            grant: { resourceType: "dashboard", instance: existingId, permission: "write" },
-          },
-          (caller) =>
-            ctx.runAction(maple.dashboards.update, {
-              connection,
-              caller,
-              id: existingId,
-              changes: changesFromSpec(existingVersion),
-            }),
-        );
-        if (updated.status === "ready") return await persist(updated.resource, "updated");
-        return {
-          status: "failedOpen" as const,
-          reason: updated.status === "refused" ? `Maple dashboard update refused: ${updated.reason}` : "Maple dashboard disappeared during update.",
-        };
-      }
-
-      const created = await withMapleGrant(
-        ctx,
-        {
-          maple,
-          connection,
-          operation: "dashboard-create",
-          grant: { resourceType: "dashboard", instance: organization, permission: "write" },
-        },
-        (caller) =>
-          ctx.runAction(maple.dashboards.create, {
-            connection,
-            caller,
-            spec,
-          }),
-      );
-      if (created.status === "refused") {
-        return { status: "failedOpen" as const, reason: `Maple dashboard create refused: ${created.reason}` };
-      }
-      return await persist(created.resource, "created");
     } catch (error) {
       return { status: "failedOpen" as const, reason: `Maple dashboard sync failed open: ${reasonOf(error)}` };
     }

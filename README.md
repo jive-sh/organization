@@ -113,10 +113,14 @@ or the organization runs it (self-hosted), as the organization chose when it was
     Every data point carries `deployment`, `project`, `organization`, `environment`, and `seed_status` attributes.
     Export is strictly fail-open and advances stored snapshots only after Maple accepts the batch so transient outages
     never lose deltas.
-  - `convexTelemetry:syncDashboard` idempotently creates or updates the canonical **Jive Observability** Maple dashboard
-    via `maple`'s `dashboards` resource (tracking its ID and version in `observabilityDashboards` via `by_key`),
-    organizing panels into three sections: Convex Deployments (Stream 1), CI Pipeline Timings (Stream 2), and Workflow
-    Step Timings (Stream 3).
+  - `convexTelemetry:syncDashboards` (scheduled hourly in `crons.ts`, with single-dashboard `convexTelemetry:syncDashboard`)
+    idempotently creates or updates the declared Maple dashboards via `maple`'s `dashboards` resource — the dedicated
+    **CI/CD Pipeline Metrics by Step** dashboard (`namespace: "cicd"`, key `cicd-pipeline-metrics`) and the organization
+    **Jive Observability** dashboard (`namespace: "jive-sh"`, key `jive-observability`), sharing one single-source-of-truth
+    CI/CD widget and variable definition. Each synced dashboard tracks `dashboardId`, `immutableId`, `version`, `url`,
+    `specHash`, and `syncedAt` in `observabilityDashboards` (`by_key`), skips Maple API calls whenever `specHash` is
+    unchanged, and fails open if `observability.dashboard` is not yet enabled on the connection. In `src/index.ts`,
+    `observabilityDashboards` (`dashboard`, `*`) grants `read` and `write` to `admin` and `read` to `operators`.
 - `workflowView.ts` is what a member sees of the workflows, with their synced organization session: `list`, every
   installed workflow with its counts and registered package, and the reads the Jive app's diagram makes (`workflow`, `activityRuntime`, `counts`, `tasksAt`,
   `stepStats`, `stepRuns`, `task`), an owner's `setBudgets`, and the organization's spending limit: a member reads it

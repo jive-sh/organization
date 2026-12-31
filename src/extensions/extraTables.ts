@@ -25,6 +25,7 @@ const observabilityDashboards = defineTable({
   immutableId: v.string(),
   version: v.number(),
   url: v.union(v.string(), v.null()),
+  specHash: v.optional(v.string()),
   syncedAt: v.number(),
 }).index("by_key", ["key"]);
 

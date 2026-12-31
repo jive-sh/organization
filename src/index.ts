@@ -151,6 +151,12 @@ export const observabilityMetrics = observabilityProvider.resource(
   { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("observabilityMetrics") },
 );
 
+export const observabilityDashboards = observabilityProvider.resource(
+  "dashboard",
+  { connector: maple, id: "*" },
+  { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("observabilityDashboards") },
+);
+
 export const docsSite = staticSiteHostProvider.resource(
   "site",
   { connector: cloudflare, id: "jive-sh/docs" },
@@ -161,12 +167,13 @@ export const adminTeam = defineTeam({
   ...TEAM_DEFAULTS,
   name: ADMIN_TEAM,
   maybeDescription: Option.some(
-    "Full administrative access to the organization, Renovate compute workers, Maple observability metrics, and the Cloudflare Pages docs site.",
+    "Full administrative access to the organization, Renovate compute workers, Maple observability metrics and dashboards, and the Cloudflare Pages docs site.",
   ),
   permissions: [
     orgPermissions.all,
     computeProvider.grant(renovateWorkers, ["run", "administer"]),
     observabilityProvider.permissions.metric.read(observabilityMetrics),
+    observabilityProvider.grant(observabilityDashboards, ["read", "write"]),
     staticSiteHostProvider.grant(docsSite, ["preview", "publish", "administer"]),
   ],
 });
@@ -189,7 +196,7 @@ export const engineeringTeam = defineTeam({
 export const operatorsTeam = defineTeam({
   ...TEAM_DEFAULTS,
   name: "operators",
-  maybeDescription: Option.some("Operate workflows, read organization status and observability metrics, and run compute workers."),
+  maybeDescription: Option.some("Operate workflows, read organization status and observability metrics and dashboards, and run compute workers."),
   permissions: [
     orgPermissions.connectors.read,
     orgPermissions.workflows.read,
@@ -202,6 +209,7 @@ export const operatorsTeam = defineTeam({
     computeProvider.permissions.worker.run(computeCheckWorkers),
     computeProvider.grant(renovateWorkers, ["run", "administer"]),
     observabilityProvider.permissions.metric.read(observabilityMetrics),
+    observabilityProvider.permissions.dashboard.read(observabilityDashboards),
   ],
 });
 
@@ -226,7 +234,17 @@ export const organizationDefinition = createOrganization({
     commandDocMaintenanceHourly,
     dependencyUpdates,
   ],
-  resources: [coreRepositories, edgeRepo, packageIndexRepo, jiveEdgeDeployment, computeCheckWorkers, renovateWorkers, observabilityMetrics, docsSite],
+  resources: [
+    coreRepositories,
+    edgeRepo,
+    packageIndexRepo,
+    jiveEdgeDeployment,
+    computeCheckWorkers,
+    renovateWorkers,
+    observabilityMetrics,
+    observabilityDashboards,
+    docsSite,
+  ],
   teams: [adminTeam, engineeringTeam, operatorsTeam],
   maybeWorkers: Option.some({
     ...ORGANIZATION_WORKERS_DEFAULTS,

@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { actionGeneric, defineSchema, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { Array as Arr, Option, Schema } from "effect";
+import { ADMIN_TEAM } from "jive-abstract-organization/app/index.js";
 import { dashboardChanges, dashboardSpec, metricBatchItem, type DashboardResource, type MetricBatchItem } from "jive-resource-provider-observability";
 import * as connectors from "../dist/convex/connectors";
 import * as convexTelemetry from "../dist/convex/convexTelemetry";
@@ -14,10 +15,22 @@ import {
   normalizeConvexMetric,
   utcMonthStart,
 } from "../dist/convex/convexTelemetryModel";
-import { JIVE_OBSERVABILITY_DASHBOARD_KEY, JIVE_OBSERVABILITY_DASHBOARD_TAG, jiveObservabilityDashboardSpec } from "../dist/convex/observabilityDashboardSpec";
+import {
+  CICD_DASHBOARD_NAMESPACE,
+  CICD_PIPELINE_DASHBOARD_KEY,
+  CICD_PIPELINE_DASHBOARD_TAG,
+  cicdDashboardVariables,
+  cicdPipelineDashboardSpec,
+  hashDashboardSpec,
+  JIVE_OBSERVABILITY_DASHBOARD_KEY,
+  JIVE_OBSERVABILITY_DASHBOARD_TAG,
+  jiveObservabilityDashboardSpec,
+  managedObservabilityDashboards,
+} from "../dist/convex/observabilityDashboardSpec";
 import { organization } from "../dist/convex/organization";
 import schema from "../dist/convex/schema";
 import * as workflows from "../dist/convex/workflows";
+import { observabilityDashboards, organizationDefinition } from "../src/index";
 
 const collectAndEmit = makeFunctionReference<
   "action",
@@ -29,10 +42,10 @@ const collectAndEmit = makeFunctionReference<
 
 const syncDashboard = makeFunctionReference<
   "action",
-  Record<string, never>,
+  Record<string, never> | { readonly key: string },
   | {
       readonly status: "synced";
-      readonly action: "created" | "updated";
+      readonly action: "created" | "updated" | "unchanged";
       readonly dashboardId: string;
       readonly immutableId: string;
       readonly version: number;
@@ -41,6 +54,34 @@ const syncDashboard = makeFunctionReference<
   | { readonly status: "skipped"; readonly reason: string }
   | { readonly status: "failedOpen"; readonly reason: string }
 >("convexTelemetry:syncDashboard");
+
+const syncDashboards = makeFunctionReference<
+  "action",
+  Record<string, never>,
+  | {
+      readonly status: "reconciled";
+      readonly dashboards: ReadonlyArray<
+        | {
+            readonly key: string;
+            readonly namespace: string;
+            readonly status: "synced";
+            readonly action: "created" | "updated" | "unchanged";
+            readonly dashboardId: string;
+            readonly immutableId: string;
+            readonly version: number;
+            readonly url: unknown;
+          }
+        | {
+            readonly key: string;
+            readonly namespace: string;
+            readonly status: "failedOpen";
+            readonly reason: string;
+          }
+      >;
+    }
+  | { readonly status: "skipped"; readonly reason: string }
+  | { readonly status: "failedOpen"; readonly reason: string }
+>("convexTelemetry:syncDashboards");
 
 describe("convexTelemetryModel (pure metric mapping & delta calculation)", () => {
   test("maps all required Convex usage metrics and fallback camelCase keys to canonical stems and units", () => {
@@ -213,17 +254,95 @@ describe("convexTelemetryModel (pure metric mapping & delta calculation)", () =>
     ]);
   });
 
-  test("canonical Maple dashboard spec covers Convex deployments, CI timings, and workflow step timings", () => {
-    const spec = jiveObservabilityDashboardSpec("jive-sh");
-    expect(spec.namespace).toBe("jive-sh");
-    expect(Option.getOrElse(Option.fromUndefinedOr(spec.tags), () => [])).toContain(JIVE_OBSERVABILITY_DASHBOARD_TAG);
-    expect(Option.map(Option.fromUndefinedOr(spec.sections), (sections) => sections.map((section) => section.id))).toEqual(
+  test("declares observabilityDashboards in src/index.ts with admin read+write and operators read grants", () => {
+    expect(observabilityDashboards.id).toBe("*");
+    const maybeAdminDashboardGrant = Option.flatMap(organizationDefinition.findTeam(ADMIN_TEAM), (team) =>
+      Arr.findFirst(team.resourceGrants, (grant) => grant.provider === "observability" && grant.resourceType === "dashboard"),
+    );
+    expect(Option.map(maybeAdminDashboardGrant, ({ instance, permissions }) => ({ instance, permissions }))).toEqual(
+      Option.some({ instance: "*", permissions: ["read", "write"] }),
+    );
+    const maybeOperatorsDashboardGrant = Option.flatMap(organizationDefinition.findTeam("operators"), (team) =>
+      Arr.findFirst(team.resourceGrants, (grant) => grant.provider === "observability" && grant.resourceType === "dashboard"),
+    );
+    expect(Option.map(maybeOperatorsDashboardGrant, ({ instance, permissions }) => ({ instance, permissions }))).toEqual(
+      Option.some({ instance: "*", permissions: ["read"] }),
+    );
+    const maybeEngineeringDashboardGrant = Option.flatMap(organizationDefinition.findTeam("engineering"), (team) =>
+      Arr.findFirst(team.resourceGrants, (grant) => grant.provider === "observability" && grant.resourceType === "dashboard"),
+    );
+    expect(Option.isNone(maybeEngineeringDashboardGrant)).toBe(true);
+  });
+
+  test("CI/CD and Jive Observability specs share single-source-of-truth PromQL queries verified for Maple", async () => {
+    const cicdSpec = cicdPipelineDashboardSpec();
+    const overviewSpec = jiveObservabilityDashboardSpec("jive-sh");
+
+    expect(cicdSpec.namespace).toBe(CICD_DASHBOARD_NAMESPACE);
+    expect(cicdSpec.name).toBe("CI/CD Pipeline Metrics by Step");
+    expect(Option.getOrElse(Option.fromUndefinedOr(cicdSpec.tags), () => [])).toContain(CICD_PIPELINE_DASHBOARD_TAG);
+    expect(Option.map(Option.fromUndefinedOr(cicdSpec.variables), (variables) => variables.map((variable) => variable.name))).toEqual(
+      Option.some(["repository", "abstraction", "step", "job", "outcome", "ref_category"]),
+    );
+    expect(cicdSpec.widgets).toHaveLength(9);
+
+    expect(overviewSpec.namespace).toBe("jive-sh");
+    expect(Option.getOrElse(Option.fromUndefinedOr(overviewSpec.tags), () => [])).toContain(JIVE_OBSERVABILITY_DASHBOARD_TAG);
+    expect(Option.map(Option.fromUndefinedOr(overviewSpec.sections), (sections) => sections.map((section) => section.id))).toEqual(
       Option.some(["sec-convex", "sec-ci", "sec-workflow"]),
     );
-    expect(Option.map(Option.fromUndefinedOr(spec.variables), (variables) => variables.map((variable) => variable.name))).toEqual(
-      Option.some(["deployment", "project", "repository", "abstraction", "workflow", "step_id"]),
+    expect(Option.map(Option.fromUndefinedOr(overviewSpec.variables), (variables) => variables.map((variable) => variable.name))).toEqual(
+      Option.some(["deployment", "project", "repository", "abstraction", "step", "job", "outcome", "ref_category", "workflow", "step_id"]),
     );
-    expect(spec.widgets.length).toBeGreaterThanOrEqual(16);
+    // All 8 Convex widgets remain intact.
+    expect(overviewSpec.widgets.filter((widget) => widget.sectionId === "sec-convex")).toHaveLength(8);
+
+    // CI/CD widgets on both dashboards come from one single source of truth (identical IDs, panelTypes, units, and PromQL).
+    const overviewCiWidgets = overviewSpec.widgets.filter((widget) => widget.sectionId === "sec-ci");
+    expect(overviewCiWidgets.map(({ id, title, panelType, unit, query }) => ({ id, title, panelType, unit, query }))).toEqual(
+      cicdSpec.widgets.map(({ id, title, panelType, unit, query }) => ({ id, title, panelType, unit, query })),
+    );
+
+    const declaredCicdVars = new Set(cicdDashboardVariables().map((variable) => variable.name));
+    const allowedUnits = new Set(["duration_ms", "number", "percent_100"]);
+    for (const variable of cicdDashboardVariables()) {
+      expect(variable.type).toBe("promql");
+      if (variable.type === "promql") {
+        expect(Option.getOrElse(Option.fromUndefinedOr(variable.match), () => "")).toContain('service_name="cicd"');
+        expect(Option.getOrElse(Option.fromUndefinedOr(variable.match), () => "")).not.toContain('job=~"cicd');
+      }
+    }
+
+    for (const widget of cicdSpec.widgets) {
+      expect(widget.query.kind).toBe("promql");
+      expect(allowedUnits.has(Option.getOrElse(Option.fromUndefinedOr(widget.unit), () => ""))).toBe(true);
+      if (widget.query.kind === "promql") {
+        const expr = widget.query.query;
+        expect(expr).toContain('service_name="cicd"');
+        expect(expr).not.toContain('job=~"cicd');
+        expect(expr).not.toContain("ci_job_duration");
+        expect(expr).not.toContain("histogram_quantile");
+        // Non-additive ratios (averages and failure rates) must not use `hbar` while jive-connector-maple omits display_type.
+        if (expr.includes("/")) {
+          expect(widget.panelType).not.toBe("hbar");
+        }
+        // Every non-builtin `$var` referenced by the query is declared in the dashboard's variables.
+        for (const match of expr.matchAll(/\$([a-z][a-z0-9_]*)/g)) {
+          const name = Option.getOrThrow(Option.fromUndefinedOr(match[1]));
+          expect(declaredCicdVars.has(name)).toBe(true);
+        }
+      }
+    }
+
+    const managed = managedObservabilityDashboards("jive-sh");
+    expect(managed.map(({ key, spec }) => ({ key, namespace: spec.namespace }))).toEqual([
+      { key: CICD_PIPELINE_DASHBOARD_KEY, namespace: "cicd" },
+      { key: JIVE_OBSERVABILITY_DASHBOARD_KEY, namespace: "jive-sh" },
+    ]);
+    const hashA = await hashDashboardSpec(cicdSpec);
+    const hashB = await hashDashboardSpec(cicdPipelineDashboardSpec());
+    expect(hashA).toBe(hashB);
+    expect(hashA).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 
@@ -245,6 +364,8 @@ interface FakeState {
   mapleIngestFails: boolean;
   mapleIngestThrows: boolean;
   mapleDashboardsError: boolean;
+  mapleDashboardsDisabled: boolean;
+  mapleDashboardsVersionConflictOnce: boolean;
   mapleDashboardsThrows: boolean;
   ingestedBatches: Array<ReadonlyArray<MetricBatchItem>>;
   dashboards: Array<DashboardResource>;
@@ -337,8 +458,12 @@ function buildFixture(state: FakeState) {
             return { status: "refused", reason: "missing dashboard list read grant" };
           }
           if (state.mapleDashboardsThrows) throw new Error("dashboard list timeout");
+          if (state.mapleDashboardsDisabled) return { status: "refused", reason: "Dashboards isn't enabled on this connection" };
           if (state.mapleDashboardsError) return { status: "refused", reason: "Maple answered HTTP 503" };
-          return { status: "listed", resources: state.dashboards };
+          return {
+            status: "listed",
+            resources: state.dashboards.filter((dash) => dash.namespace === args.parent.namespace),
+          };
         },
       }),
       create: actionGeneric({
@@ -348,16 +473,17 @@ function buildFixture(state: FakeState) {
             return { status: "refused", reason: "missing dashboard create write grant" };
           }
           if (state.mapleDashboardsThrows) throw new Error("dashboard create timeout");
+          if (state.mapleDashboardsDisabled) return { status: "refused", reason: "Dashboards isn't enabled on this connection" };
           if (state.mapleDashboardsError) return { status: "refused", reason: "Maple answered HTTP 503" };
           state.nextDashId += 1;
           const immutableId = `dash_${state.nextDashId}`;
           const resource: DashboardResource = {
-            id: `${organization}/${immutableId}`,
+            id: `${args.spec.namespace}/${immutableId}`,
             immutableId,
-            namespace: organization,
+            namespace: args.spec.namespace,
             name: args.spec.name,
             ...encodeNullableDesc({ description: Option.fromUndefinedOr(args.spec.description) }),
-            tags: ["ns:jive-sh", ...Option.getOrElse(Option.fromUndefinedOr(args.spec.tags), () => [])],
+            tags: [`ns:${args.spec.namespace}`, ...Option.getOrElse(Option.fromUndefinedOr(args.spec.tags), () => [])],
             timeRange: Option.getOrElse(Option.fromUndefinedOr(args.spec.timeRange), () => ({ type: "relative" as const, value: "24h" })),
             ...encodeNullableRefresh({ refreshIntervalSeconds: Option.fromUndefinedOr(args.spec.refreshIntervalSeconds) }),
             sections: Option.getOrElse(Option.fromUndefinedOr(args.spec.sections), () => []),
@@ -377,7 +503,12 @@ function buildFixture(state: FakeState) {
             return { status: "refused", reason: "missing dashboard update write grant" };
           }
           if (state.mapleDashboardsThrows) throw new Error("dashboard update timeout");
+          if (state.mapleDashboardsDisabled) return { status: "refused", reason: "Dashboards isn't enabled on this connection" };
           if (state.mapleDashboardsError) return { status: "refused", reason: "Maple answered HTTP 503" };
+          if (state.mapleDashboardsVersionConflictOnce) {
+            state.mapleDashboardsVersionConflictOnce = false;
+            return { status: "refused", reason: "The Maple dashboard version changed concurrently; reload and retry." };
+          }
           const index = state.dashboards.findIndex((dash) => dash.id === args.id);
           if (index === -1) return { status: "missing" };
           const current = Option.getOrThrow(Arr.get(state.dashboards, index));
@@ -436,6 +567,8 @@ describe("convexTelemetry component actions (emit, delta persistence, fail-open,
       mapleIngestFails: false,
       mapleIngestThrows: false,
       mapleDashboardsError: false,
+      mapleDashboardsDisabled: false,
+      mapleDashboardsVersionConflictOnce: false,
       mapleDashboardsThrows: false,
       ingestedBatches: [],
       dashboards: [],
@@ -565,21 +698,42 @@ describe("convexTelemetry component actions (emit, delta persistence, fail-open,
     });
   });
 
-  test("idempotently creates and updates the canonical Jive Observability Maple dashboard and fails open on errors", async () => {
+  test("reconciles cicd-pipeline-metrics and jive-observability by specHash, skips no-ops, recovers conflicts, and fails open when dashboards are disabled", async () => {
     const t = buildFixture(state);
 
-    // First sync creates the dashboard: lists with read-only "*", then creates on org namespace; both revoked in finally.
-    const created = await t.action(syncDashboard, {});
-    expect(created).toEqual({
-      status: "synced",
-      action: "created",
-      dashboardId: "jive-sh/dash_1",
-      immutableId: "dash_1",
-      version: 1,
-      url: "https://app.maple.dev/dashboards/dash_1",
+    // First reconciliation creates both dashboards in their own namespaces (`cicd` and `jive-sh`) and stores specHash + url.
+    const first = await t.action(syncDashboards, {});
+    expect(first).toEqual({
+      status: "reconciled",
+      dashboards: [
+        {
+          key: CICD_PIPELINE_DASHBOARD_KEY,
+          namespace: "cicd",
+          status: "synced",
+          action: "created",
+          dashboardId: "cicd/dash_1",
+          immutableId: "dash_1",
+          version: 1,
+          url: "https://app.maple.dev/dashboards/dash_1",
+        },
+        {
+          key: JIVE_OBSERVABILITY_DASHBOARD_KEY,
+          namespace: "jive-sh",
+          status: "synced",
+          action: "created",
+          dashboardId: "jive-sh/dash_2",
+          immutableId: "dash_2",
+          version: 1,
+          url: "https://app.maple.dev/dashboards/dash_2",
+        },
+      ],
     });
-    expect(state.dashboards).toHaveLength(1);
+    expect(state.dashboards).toHaveLength(2);
     expect(state.allowCalls.map(({ grants }) => grants)).toEqual([
+      [{ resourceType: "dashboard", instance: "*", permission: "read" }],
+      [],
+      [{ resourceType: "dashboard", instance: "cicd", permission: "write" }],
+      [],
       [{ resourceType: "dashboard", instance: "*", permission: "read" }],
       [],
       [{ resourceType: "dashboard", instance: "jive-sh", permission: "write" }],
@@ -587,19 +741,98 @@ describe("convexTelemetry component actions (emit, delta persistence, fail-open,
     ]);
     assertNoStandingGrants(state);
 
-    // Second sync updates in place scoped strictly to the exact dashboard id (no list or "*" grant at all).
+    // Second reconciliation with identical specs skips all Maple calls (zero allow calls, action: "unchanged").
     state.allowCalls.length = 0;
-    const updated = await t.action(syncDashboard, {});
-    expect(updated).toEqual({
+    const second = await t.action(syncDashboards, {});
+    expect(second).toEqual({
+      status: "reconciled",
+      dashboards: [
+        {
+          key: CICD_PIPELINE_DASHBOARD_KEY,
+          namespace: "cicd",
+          status: "synced",
+          action: "unchanged",
+          dashboardId: "cicd/dash_1",
+          immutableId: "dash_1",
+          version: 1,
+          url: "https://app.maple.dev/dashboards/dash_1",
+        },
+        {
+          key: JIVE_OBSERVABILITY_DASHBOARD_KEY,
+          namespace: "jive-sh",
+          status: "synced",
+          action: "unchanged",
+          dashboardId: "jive-sh/dash_2",
+          immutableId: "dash_2",
+          version: 1,
+          url: "https://app.maple.dev/dashboards/dash_2",
+        },
+      ],
+    });
+    expect(state.allowCalls).toEqual([]);
+
+    // Changing only one dashboard's stored specHash updates strictly that dashboard in place with zero wildcard grants.
+    await t.run(async (ctx) => {
+      const maybeCicd = Option.fromNullOr(
+        await ctx.db
+          .query("observabilityDashboards")
+          .withIndex("by_key", (q) => q.eq("key", CICD_PIPELINE_DASHBOARD_KEY))
+          .unique(),
+      );
+      if (Option.isSome(maybeCicd)) await ctx.db.patch(maybeCicd.value._id, { specHash: "stale-hash" });
+    });
+    state.allowCalls.length = 0;
+    const third = await t.action(syncDashboards, {});
+    expect(third).toEqual({
+      status: "reconciled",
+      dashboards: [
+        {
+          key: CICD_PIPELINE_DASHBOARD_KEY,
+          namespace: "cicd",
+          status: "synced",
+          action: "updated",
+          dashboardId: "cicd/dash_1",
+          immutableId: "dash_1",
+          version: 2,
+          url: "https://app.maple.dev/dashboards/dash_1",
+        },
+        {
+          key: JIVE_OBSERVABILITY_DASHBOARD_KEY,
+          namespace: "jive-sh",
+          status: "synced",
+          action: "unchanged",
+          dashboardId: "jive-sh/dash_2",
+          immutableId: "dash_2",
+          version: 1,
+          url: "https://app.maple.dev/dashboards/dash_2",
+        },
+      ],
+    });
+    expect(state.allowCalls.map(({ grants }) => grants)).toEqual([[{ resourceType: "dashboard", instance: "cicd/dash_1", permission: "write" }], []]);
+    assertNoStandingGrants(state);
+
+    // Concurrent version conflict auto-heals by listing and updating against the latest live version without duplicating.
+    await t.run(async (ctx) => {
+      const maybeCicd = Option.fromNullOr(
+        await ctx.db
+          .query("observabilityDashboards")
+          .withIndex("by_key", (q) => q.eq("key", CICD_PIPELINE_DASHBOARD_KEY))
+          .unique(),
+      );
+      if (Option.isSome(maybeCicd)) await ctx.db.patch(maybeCicd.value._id, { specHash: "stale-conflict-hash" });
+    });
+    state.allowCalls.length = 0;
+    state.mapleDashboardsVersionConflictOnce = true;
+    const recovered = await t.action(syncDashboard, { key: CICD_PIPELINE_DASHBOARD_KEY });
+    expect(recovered).toEqual({
       status: "synced",
       action: "updated",
-      dashboardId: "jive-sh/dash_1",
+      dashboardId: "cicd/dash_1",
       immutableId: "dash_1",
-      version: 2,
+      version: 3,
       url: "https://app.maple.dev/dashboards/dash_1",
     });
-    expect(state.dashboards).toHaveLength(1);
-    expect(state.allowCalls.map(({ grants }) => grants)).toEqual([[{ resourceType: "dashboard", instance: "jive-sh/dash_1", permission: "write" }], []]);
+    expect(state.dashboards).toHaveLength(2);
     assertNoStandingGrants(state);
 
     // Even if local DB row is wiped, rediscovery by tag updates existing Maple dashboard instead of duplicating.
@@ -614,24 +847,58 @@ describe("convexTelemetry component actions (emit, delta persistence, fail-open,
     });
     state.allowCalls.length = 0;
     const rediscovered = await t.action(syncDashboard, {});
-    expect(rediscovered).toMatchObject({ status: "synced", action: "updated", dashboardId: "jive-sh/dash_1", version: 3 });
-    expect(state.dashboards).toHaveLength(1);
+    expect(rediscovered).toMatchObject({ status: "synced", action: "updated", dashboardId: "jive-sh/dash_2", version: 2 });
+    expect(state.dashboards).toHaveLength(2);
     expect(state.allowCalls.map(({ grants }) => grants)).toEqual([
       [{ resourceType: "dashboard", instance: "*", permission: "read" }],
       [],
-      [{ resourceType: "dashboard", instance: "jive-sh/dash_1", permission: "write" }],
+      [{ resourceType: "dashboard", instance: "jive-sh/dash_2", permission: "write" }],
       [],
     ]);
     assertNoStandingGrants(state);
 
-    // Maple outage (refusal and throw) fails open and still revokes the grant in finally.
+    // Degrades gracefully when `observability.dashboard` isn't enabled on the connection yet (never throws, revokes grants).
+    await t.run(async (ctx) => {
+      for (const key of [CICD_PIPELINE_DASHBOARD_KEY, JIVE_OBSERVABILITY_DASHBOARD_KEY]) {
+        const maybeRow = Option.fromNullOr(
+          await ctx.db
+            .query("observabilityDashboards")
+            .withIndex("by_key", (q) => q.eq("key", key))
+            .unique(),
+        );
+        if (Option.isSome(maybeRow)) await ctx.db.delete(maybeRow.value._id);
+      }
+    });
+    state.allowCalls.length = 0;
+    state.mapleDashboardsDisabled = true;
+    const disabled = await t.action(syncDashboards, {});
+    expect(disabled).toEqual({
+      status: "reconciled",
+      dashboards: [
+        {
+          key: CICD_PIPELINE_DASHBOARD_KEY,
+          namespace: "cicd",
+          status: "failedOpen",
+          reason: "Maple dashboard list refused: Dashboards isn't enabled on this connection",
+        },
+        {
+          key: JIVE_OBSERVABILITY_DASHBOARD_KEY,
+          namespace: "jive-sh",
+          status: "failedOpen",
+          reason: "Maple dashboard list refused: Dashboards isn't enabled on this connection",
+        },
+      ],
+    });
+    assertNoStandingGrants(state);
+    state.mapleDashboardsDisabled = false;
+
+    // Maple outage (HTTP 503 and throw) fails open and revokes the grant in finally.
     state.allowCalls.length = 0;
     state.mapleDashboardsError = true;
     expect(await t.action(syncDashboard, {})).toEqual({
       status: "failedOpen",
-      reason: "Maple dashboard update refused: Maple answered HTTP 503",
+      reason: "Maple dashboard list refused: Maple answered HTTP 503",
     });
-    expect(state.allowCalls.map(({ grants }) => grants)).toEqual([[{ resourceType: "dashboard", instance: "jive-sh/dash_1", permission: "write" }], []]);
     assertNoStandingGrants(state);
 
     state.allowCalls.length = 0;
@@ -639,15 +906,24 @@ describe("convexTelemetry component actions (emit, delta persistence, fail-open,
     state.mapleDashboardsThrows = true;
     expect(await t.action(syncDashboard, {})).toEqual({
       status: "failedOpen",
-      reason: "Maple dashboard sync failed open: dashboard update timeout",
+      reason: "Maple dashboard sync failed open: dashboard list timeout",
     });
-    expect(state.allowCalls.map(({ grants }) => grants)).toEqual([[{ resourceType: "dashboard", instance: "jive-sh/dash_1", permission: "write" }], []]);
     assertNoStandingGrants(state);
     state.mapleDashboardsThrows = false;
+
+    // Unknown dashboard key fails open cleanly.
+    expect(await t.action(syncDashboard, { key: "unknown-board" })).toEqual({
+      status: "failedOpen",
+      reason: 'Unknown managed Maple dashboard key "unknown-board".',
+    });
 
     // Unconnected Maple skips cleanly.
     state.mapleConnected = false;
     expect(await t.action(syncDashboard, {})).toEqual({
+      status: "skipped",
+      reason: "No active Maple connection for this organization.",
+    });
+    expect(await t.action(syncDashboards, {})).toEqual({
       status: "skipped",
       reason: "No active Maple connection for this organization.",
     });

@@ -32,6 +32,7 @@ import {
   computeCheckWorkers,
   coreRepositories,
   docsSite,
+  observabilityDashboards,
   observabilityMetrics,
   organizationDefinition,
   organizationRepo,
@@ -299,6 +300,7 @@ describe("jive-sh declarative organizationDefinition", () => {
     expect(computeCheckWorkers.id).toBe("jive-compute-test");
     expect(renovateWorkers.id).toBe("renovate");
     expect(observabilityMetrics.id).toBe("*");
+    expect(observabilityDashboards.id).toBe("*");
     expect(docsSite.id).toBe("jive-sh/docs");
     expect(Option.map(organizationDefinition.findTeam(ADMIN_TEAM), (team) => team.resourceGrants)).toEqual(
       Option.some([
@@ -323,6 +325,17 @@ describe("jive-sh declarative organizationDefinition", () => {
           maybeImmutableId: Option.none(),
           maybeResourceName: Option.some("observabilityMetrics"),
           permissions: ["read"],
+        },
+        {
+          kind: "resource",
+          provider: "observability",
+          resourceType: "dashboard",
+          module: "dashboards",
+          connectorMount: "maple",
+          instance: "*",
+          maybeImmutableId: Option.none(),
+          maybeResourceName: Option.some("observabilityDashboards"),
+          permissions: ["read", "write"],
         },
         {
           kind: "resource",
@@ -396,6 +409,17 @@ describe("jive-sh declarative organizationDefinition", () => {
           instance: "*",
           maybeImmutableId: Option.none(),
           maybeResourceName: Option.some("observabilityMetrics"),
+          permissions: ["read"],
+        },
+        {
+          kind: "resource",
+          provider: "observability",
+          resourceType: "dashboard",
+          module: "dashboards",
+          connectorMount: "maple",
+          instance: "*",
+          maybeImmutableId: Option.none(),
+          maybeResourceName: Option.some("observabilityDashboards"),
           permissions: ["read"],
         },
       ]),
@@ -701,7 +725,10 @@ describe("teams Convex functions and permission enforcement", () => {
       "./component/connection.ts": async () => ({
         types: fakeQuery({
           args: {},
-          handler: async () => [{ provider: "observability", type: "metric", permissions: ["read", "ingest"] }],
+          handler: async () => [
+            { provider: "observability", type: "metric", permissions: ["read", "ingest"] },
+            { provider: "observability", type: "dashboard", permissions: ["read", "write"] },
+          ],
         }),
         schema: fakeQuery({
           args: {},
@@ -730,6 +757,20 @@ describe("teams Convex functions and permission enforcement", () => {
                       returns: { type: "any" },
                     },
                   ],
+                },
+                {
+                  name: "dashboard",
+                  module: "dashboards",
+                  label: "Dashboards",
+                  description: "Observability dashboards",
+                  permissions: ["read", "write"],
+                  requires: { create: "write", get: "read", list: "read", update: "write", remove: "write" },
+                  spec: {},
+                  resource: {},
+                  changes: {},
+                  parent: {},
+                  idParts: ["namespace", "dashboard"],
+                  operations: [],
                 },
               ],
             },
@@ -812,6 +853,40 @@ describe("teams Convex functions and permission enforcement", () => {
           },
         }),
       }),
+      "./component/dashboards.ts": async () => ({
+        list: fakeAction({
+          args: {
+            connection: v.string(),
+            caller: v.object({ holder: v.string(), organization: v.string() }),
+            parent: v.object({ namespace: v.string() }),
+          },
+          handler: async (ctx, args) => {
+            const grants = await ctx.runQuery(readGrantsRef, { connection: args.connection, holder: args.caller.holder });
+            const ok = grants.some((g) => g.resourceType === "dashboard" && g.permission === "read" && g.instance === "*");
+            if (!ok) {
+              return { status: "refused", reason: `${args.caller.holder} has no grant of "read" on the dashboard "*"` };
+            }
+            return { status: "listed", items: [{ id: `${args.parent.namespace}/dash_1`, holderUsed: args.caller.holder }] };
+          },
+        }),
+        create: fakeAction({
+          args: {
+            connection: v.string(),
+            caller: v.object({ holder: v.string(), organization: v.string() }),
+            spec: v.object({ namespace: v.string(), name: v.string() }),
+          },
+          handler: async (ctx, args) => {
+            const grants = await ctx.runQuery(readGrantsRef, { connection: args.connection, holder: args.caller.holder });
+            const ok = grants.some(
+              (g) => g.resourceType === "dashboard" && g.permission === "write" && (g.instance === "*" || g.instance === args.spec.namespace),
+            );
+            if (!ok) {
+              return { status: "refused", reason: `${args.caller.holder} has no grant of "write" on dashboard "${args.spec.namespace}"` };
+            }
+            return { status: "ready", resource: { id: `${args.spec.namespace}/dash_created`, holderUsed: args.caller.holder } };
+          },
+        }),
+      }),
     });
 
     const owner = await adminSession(t, { account: "acct-owner" });
@@ -843,8 +918,8 @@ describe("teams Convex functions and permission enforcement", () => {
     expect(syncResult.synced).toEqual([
       { team: ADMIN_TEAM, mount: "computeDigitalOcean", connection: doConnectionId, grants: 2 },
       { team: "operators", mount: "computeDigitalOcean", connection: doConnectionId, grants: 3 },
-      { team: ADMIN_TEAM, mount: "maple", connection: mapleConnectionId, grants: 1 },
-      { team: "operators", mount: "maple", connection: mapleConnectionId, grants: 1 },
+      { team: ADMIN_TEAM, mount: "maple", connection: mapleConnectionId, grants: 3 },
+      { team: "operators", mount: "maple", connection: mapleConnectionId, grants: 2 },
     ]);
 
     // Admin and operators can create & list workers in the `renovate` pool; engineering is refused.
@@ -912,6 +987,62 @@ describe("teams Convex functions and permission enforcement", () => {
         ...engineer,
         provider: "observability",
         resource: "metric",
+        action: "list",
+        args: { parent: { namespace: "cicd" } },
+      }),
+    ).toMatchObject({ status: "refused" });
+
+    // Admin reads & creates dashboards; operators reads dashboards and is refused on create; engineering is refused.
+    expect(
+      await t.action(fns.connectors.on, {
+        ...owner,
+        provider: "observability",
+        resource: "dashboard",
+        action: "list",
+        args: { parent: { namespace: "cicd" } },
+      }),
+    ).toMatchObject({
+      status: "answered",
+      result: { status: "listed", items: [{ id: "cicd/dash_1", holderUsed: teamHolder(ADMIN_TEAM) }] },
+    });
+    expect(
+      await t.action(fns.connectors.on, {
+        ...owner,
+        provider: "observability",
+        resource: "dashboard",
+        action: "create",
+        args: { spec: { namespace: "cicd", name: "CI/CD Pipeline Metrics by Step" } },
+      }),
+    ).toMatchObject({
+      status: "answered",
+      result: { status: "ready", resource: { id: "cicd/dash_created", holderUsed: teamHolder(ADMIN_TEAM) } },
+    });
+    expect(
+      await t.action(fns.connectors.on, {
+        ...operator,
+        provider: "observability",
+        resource: "dashboard",
+        action: "list",
+        args: { parent: { namespace: "cicd" } },
+      }),
+    ).toMatchObject({
+      status: "answered",
+      result: { status: "listed", items: [{ id: "cicd/dash_1", holderUsed: teamHolder("operators") }] },
+    });
+    expect(
+      await t.action(fns.connectors.on, {
+        ...operator,
+        provider: "observability",
+        resource: "dashboard",
+        action: "create",
+        args: { spec: { namespace: "cicd", name: "CI/CD Pipeline Metrics by Step" } },
+      }),
+    ).toMatchObject({ status: "refused" });
+    expect(
+      await t.action(fns.connectors.on, {
+        ...engineer,
+        provider: "observability",
+        resource: "dashboard",
         action: "list",
         args: { parent: { namespace: "cicd" } },
       }),

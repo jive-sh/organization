@@ -1,7 +1,276 @@
-import type { DashboardSpec } from "jive-resource-provider-observability";
+import type { DashboardSpec, DashboardVariable, DashboardWidget, DashboardWidgetLayout } from "jive-resource-provider-observability";
+
+export const CICD_DASHBOARD_NAMESPACE = "cicd";
+export const CICD_PIPELINE_DASHBOARD_KEY = "cicd-pipeline-metrics";
+export const CICD_PIPELINE_DASHBOARD_TAG = "cicd-pipeline-metrics";
 
 export const JIVE_OBSERVABILITY_DASHBOARD_KEY = "jive-observability";
 export const JIVE_OBSERVABILITY_DASHBOARD_TAG = "jive-observability";
+
+export interface ManagedDashboardSpec {
+  readonly key: string;
+  readonly tag: string;
+  readonly spec: DashboardSpec;
+}
+
+const CICD_VARIABLE_MATCH = 'ci_step_duration_count{service_name="cicd"}';
+const CICD_FILTER_BASE =
+  'service_name="cicd", repository=~"$repository", abstraction=~"$abstraction", step=~"$step", job=~"$job", ref_category=~"$ref_category"';
+const CICD_FILTER_WITH_OUTCOME = `${CICD_FILTER_BASE}, outcome=~"$outcome"`;
+
+// Additive totals over `$__interval` sum cleanly across buckets in Maple's `hbar` breakdown fallback
+// while `jive-connector-maple@0.4.2` omits `display_type` on PromQL widgets; non-additive averages and
+// failure rates use `line` panels so Maple never sums ratios across buckets.
+const ciTotalDurationBy = (groupBy: string): string => `sum by (${groupBy}) (sum_over_time(ci_step_duration_sum{${CICD_FILTER_WITH_OUTCOME}}[$__interval]))`;
+
+const ciAvgDurationBy = (groupBy: string, window: string): string =>
+  `sum by (${groupBy}) (sum_over_time(ci_step_duration_sum{${CICD_FILTER_WITH_OUTCOME}}[${window}])) / sum by (${groupBy}) (sum_over_time(ci_step_duration_count{${CICD_FILTER_WITH_OUTCOME}}[${window}]))`;
+
+const ciFailureRateBy = (groupBy: string): string =>
+  `100 * sum by (${groupBy}) (sum_over_time(ci_step_runs{${CICD_FILTER_BASE}, outcome="failure"}[$__range])) / sum by (${groupBy}) (sum_over_time(ci_step_runs{${CICD_FILTER_BASE}}[$__range]))`;
+
+/** Shared CI/CD PromQL filter variables reused across both the dedicated CI/CD board and the overview board. */
+export function cicdDashboardVariables(): Array<DashboardVariable> {
+  return [
+    {
+      type: "promql",
+      name: "repository",
+      label: "Repository",
+      includeAll: true,
+      labelName: "repository",
+      match: CICD_VARIABLE_MATCH,
+    },
+    {
+      type: "promql",
+      name: "abstraction",
+      label: "Abstraction",
+      includeAll: true,
+      labelName: "abstraction",
+      match: CICD_VARIABLE_MATCH,
+    },
+    {
+      type: "promql",
+      name: "step",
+      label: "Step",
+      includeAll: true,
+      labelName: "step",
+      match: CICD_VARIABLE_MATCH,
+    },
+    {
+      type: "promql",
+      name: "job",
+      label: "Job",
+      includeAll: true,
+      labelName: "job",
+      match: CICD_VARIABLE_MATCH,
+    },
+    {
+      type: "promql",
+      name: "outcome",
+      label: "Outcome",
+      includeAll: true,
+      labelName: "outcome",
+      match: CICD_VARIABLE_MATCH,
+    },
+    {
+      type: "promql",
+      name: "ref_category",
+      label: "Ref Category",
+      includeAll: true,
+      labelName: "ref_category",
+      match: CICD_VARIABLE_MATCH,
+    },
+  ];
+}
+
+type CicdWidgetId =
+  | "ci-total-time-by-step"
+  | "ci-total-time-by-repo"
+  | "ci-step-duration-over-time"
+  | "ci-avg-duration-by-step"
+  | "ci-avg-duration-by-repo"
+  | "ci-avg-duration-by-abstraction"
+  | "ci-step-runs-by-outcome"
+  | "ci-failure-rate-by-step"
+  | "ci-failure-rate-by-repo";
+
+interface CicdWidgetPlacement {
+  readonly sectionId: string;
+  readonly tabId: string;
+  readonly layout: DashboardWidgetLayout;
+}
+
+type CicdWidgetDefinition = Omit<DashboardWidget, "sectionId" | "tabId" | "layout"> & { readonly id: CicdWidgetId };
+
+const CICD_WIDGET_DEFINITIONS: ReadonlyArray<CicdWidgetDefinition> = [
+  {
+    id: "ci-total-time-by-step",
+    title: "Time by Step",
+    description: "Total CI wall-clock time spent per step across the selected range.",
+    panelType: "hbar",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciTotalDurationBy("step"),
+      legendFormat: "{{step}}",
+    },
+  },
+  {
+    id: "ci-total-time-by-repo",
+    title: "Time by Repo",
+    description: "Total CI wall-clock time spent per repository across the selected range.",
+    panelType: "hbar",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciTotalDurationBy("repository"),
+      legendFormat: "{{repository}}",
+    },
+  },
+  {
+    id: "ci-step-duration-over-time",
+    title: "Duration Over Time",
+    description: "Average CI step duration per interval to spot regressions and optimization wins.",
+    panelType: "line",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciAvgDurationBy("step", "$__rate_interval"),
+      legendFormat: "{{step}}",
+    },
+  },
+  {
+    id: "ci-avg-duration-by-step",
+    title: "Avg by Step",
+    description: "Rolling-window average CI step duration across the selected range.",
+    panelType: "line",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciAvgDurationBy("step", "$__range"),
+      legendFormat: "{{step}}",
+    },
+  },
+  {
+    id: "ci-avg-duration-by-repo",
+    title: "Avg by Repo",
+    description: "Rolling-window average CI step duration by repository.",
+    panelType: "line",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciAvgDurationBy("repository", "$__range"),
+      legendFormat: "{{repository}}",
+    },
+  },
+  {
+    id: "ci-avg-duration-by-abstraction",
+    title: "Avg by Abstraction",
+    description: "Rolling-window average CI step duration by Jive abstraction.",
+    panelType: "line",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciAvgDurationBy("abstraction", "$__range"),
+      legendFormat: "{{abstraction}}",
+    },
+  },
+  {
+    id: "ci-step-runs-by-outcome",
+    title: "Runs by Outcome",
+    description: "CI step run counts by step and outcome.",
+    panelType: "bar",
+    stacked: true,
+    unit: "number",
+    query: {
+      kind: "promql",
+      query: `sum by (step, outcome) (sum_over_time(ci_step_runs{${CICD_FILTER_WITH_OUTCOME}}[$__interval]))`,
+      legendFormat: "{{step}} · {{outcome}}",
+    },
+  },
+  {
+    id: "ci-failure-rate-by-step",
+    title: "Failures by Step",
+    description: "Rolling-window failure rate by step.",
+    panelType: "line",
+    unit: "percent_100",
+    query: {
+      kind: "promql",
+      query: ciFailureRateBy("step"),
+      legendFormat: "{{step}}",
+    },
+  },
+  {
+    id: "ci-failure-rate-by-repo",
+    title: "Failures by Repo",
+    description: "Rolling-window failure rate by repository.",
+    panelType: "line",
+    unit: "percent_100",
+    query: {
+      kind: "promql",
+      query: ciFailureRateBy("repository"),
+      legendFormat: "{{repository}}",
+    },
+  },
+];
+
+function placeCicdWidgets(placements: Readonly<Record<CicdWidgetId, CicdWidgetPlacement>>): Array<DashboardWidget> {
+  return CICD_WIDGET_DEFINITIONS.map((widget) => {
+    const placement = placements[widget.id];
+    return {
+      ...widget,
+      sectionId: placement.sectionId,
+      tabId: placement.tabId,
+      layout: placement.layout,
+    };
+  });
+}
+
+/**
+ * Dedicated Maple dashboard specification for CI/CD pipeline optimization by step (`namespace: "cicd"`).
+ *
+ * Uses live-verified `service_name="cicd"` selectors over `ci.step.duration` (`_sum` / `_count`) and
+ * `ci.step.runs`, reusing the single-source-of-truth CI/CD variables and widget definitions shared with
+ * `jiveObservabilityDashboardSpec`.
+ */
+export function cicdPipelineDashboardSpec(): DashboardSpec {
+  return {
+    namespace: CICD_DASHBOARD_NAMESPACE,
+    name: "CI/CD Pipeline Metrics by Step",
+    description: "CI/CD wall-clock time, average step durations, run counts, and failure rates across steps, repositories, and abstractions.",
+    tags: [CICD_PIPELINE_DASHBOARD_TAG],
+    timeRange: { type: "relative", value: "24h" },
+    refreshIntervalSeconds: 60,
+    variables: cicdDashboardVariables(),
+    sections: [
+      {
+        id: "sec-ci-duration",
+        title: "Duration",
+        collapsible: true,
+        collapsed: false,
+        tabs: [{ id: "tab-ci-duration", title: "Duration" }],
+      },
+      {
+        id: "sec-ci-reliability",
+        title: "Runs & Failures",
+        collapsible: true,
+        collapsed: false,
+        tabs: [{ id: "tab-ci-reliability", title: "Runs & Failures" }],
+      },
+    ],
+    widgets: placeCicdWidgets({
+      "ci-total-time-by-step": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 0, w: 6, h: 6 } },
+      "ci-total-time-by-repo": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 6, y: 0, w: 6, h: 6 } },
+      "ci-step-duration-over-time": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 6, w: 12, h: 6 } },
+      "ci-avg-duration-by-step": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 12, w: 4, h: 6 } },
+      "ci-avg-duration-by-repo": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 4, y: 12, w: 4, h: 6 } },
+      "ci-avg-duration-by-abstraction": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 8, y: 12, w: 4, h: 6 } },
+      "ci-step-runs-by-outcome": { sectionId: "sec-ci-reliability", tabId: "tab-ci-reliability", layout: { x: 0, y: 0, w: 12, h: 6 } },
+      "ci-failure-rate-by-step": { sectionId: "sec-ci-reliability", tabId: "tab-ci-reliability", layout: { x: 0, y: 6, w: 6, h: 6 } },
+      "ci-failure-rate-by-repo": { sectionId: "sec-ci-reliability", tabId: "tab-ci-reliability", layout: { x: 6, y: 6, w: 6, h: 6 } },
+    }),
+  };
+}
 
 /**
  * Canonical Maple dashboard specification for Jive Observability.
@@ -9,8 +278,8 @@ export const JIVE_OBSERVABILITY_DASHBOARD_TAG = "jive-observability";
  * Composes all three telemetry streams on one filterable board:
  * 1. Convex Deployment Metrics (Stream 1, namespace = org): `jive.convex.<metric>.monthly_total`,
  *    `interval_delta`, and `rate_per_hour` grouped by `deployment` (`project`, `organization`, `environment`).
- * 2. CI Pipeline Timings (Stream 2, namespace = `cicd`): `ci.step.duration` and `ci.job.duration`
- *    histograms (ms) by `step`, `abstraction`, and `repository`.
+ * 2. CI Pipeline Metrics (Stream 2, namespace = `cicd`): shared single-source-of-truth widgets over
+ *    `ci.step.duration` (`_sum`/`_count`) and `ci.step.runs` scoped with `service_name="cicd"`.
  * 3. Workflow Step Timings (Stream 3, namespace = `workflows`): `workflow.step.wait_duration` (by `wait_kind`:
  *    `queue`, `retry`, `input`) and `workflow.step.duration` histograms (ms) by `workflow` and `step_id`.
  */
@@ -18,7 +287,8 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
   return {
     namespace,
     name: "Jive Observability",
-    description: "Convex deployment usage & burn rates, CI timings by step/abstraction/repository, and workflow step wait, input, & execution times.",
+    description:
+      "Convex deployment usage & burn rates, CI timings & failure rates by step/abstraction/repository, and workflow step wait, input, & execution times.",
     tags: [JIVE_OBSERVABILITY_DASHBOARD_TAG],
     timeRange: { type: "relative", value: "24h" },
     refreshIntervalSeconds: 60,
@@ -41,22 +311,7 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
         metricNames: ["jive.convex.database_io_gb.monthly_total"],
         attributeKey: "project",
       },
-      {
-        type: "promql",
-        name: "repository",
-        label: "Repository",
-        includeAll: true,
-        labelName: "repository",
-        match: 'ci_step_duration_count{job=~"cicd(/cicd)?"}',
-      },
-      {
-        type: "promql",
-        name: "abstraction",
-        label: "Abstraction",
-        includeAll: true,
-        labelName: "abstraction",
-        match: 'ci_step_duration_count{job=~"cicd(/cicd)?"}',
-      },
+      ...cicdDashboardVariables(),
       {
         type: "promql",
         name: "workflow",
@@ -91,8 +346,8 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
         collapsible: true,
         collapsed: false,
         tabs: [
-          { id: "tab-ci-step", title: "By Step & Abstraction" },
-          { id: "tab-ci-repo", title: "By Repository" },
+          { id: "tab-ci-step", title: "Duration" },
+          { id: "tab-ci-repo", title: "Runs & Failures" },
         ],
       },
       {
@@ -249,68 +504,18 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
         },
       },
 
-      // Section 2 — Tab 1: CI Timings by Step & Abstraction (Stream 2, namespace = cicd)
-      {
-        id: "ci-duration-by-step",
-        title: "CI Step Duration P95 (ms) by Step",
-        description: "P95 CI step & sub-step duration grouped by step name.",
-        panelType: "bar",
-        unit: "ms",
-        sectionId: "sec-ci",
-        tabId: "tab-ci-step",
-        layout: { x: 0, y: 0, w: 6, h: 6 },
-        query: {
-          kind: "promql",
-          query: 'histogram_quantile(0.95, sum by (step, le) (rate(ci_step_duration_bucket{job=~"cicd(/cicd)?"}[5m])))',
-          legendFormat: "{{step}}",
-        },
-      },
-      {
-        id: "ci-duration-by-abstraction",
-        title: "CI Step Duration P95 (ms) by Abstraction",
-        description: "P95 CI step duration grouped by Jive abstract package.",
-        panelType: "bar",
-        unit: "ms",
-        sectionId: "sec-ci",
-        tabId: "tab-ci-step",
-        layout: { x: 6, y: 0, w: 6, h: 6 },
-        query: {
-          kind: "promql",
-          query: 'histogram_quantile(0.95, sum by (abstraction, le) (rate(ci_step_duration_bucket{job=~"cicd(/cicd)?"}[5m])))',
-          legendFormat: "{{abstraction}}",
-        },
-      },
-
-      // Section 2 — Tab 2: CI Timings by Repository (Stream 2, namespace = cicd)
-      {
-        id: "ci-duration-by-repo-step",
-        title: "CI Step Avg Duration (ms) by Repository & Step",
-        panelType: "line",
-        unit: "ms",
-        sectionId: "sec-ci",
-        tabId: "tab-ci-repo",
-        layout: { x: 0, y: 0, w: 6, h: 6 },
-        query: {
-          kind: "promql",
-          query:
-            'sum by (repository, step) (rate(ci_step_duration_sum{job=~"cicd(/cicd)?"}[5m])) / sum by (repository, step) (rate(ci_step_duration_count{job=~"cicd(/cicd)?"}[5m]))',
-          legendFormat: "{{repository}} · {{step}}",
-        },
-      },
-      {
-        id: "ci-slowest-repo-abstraction",
-        title: "CI Job P95 Duration (ms) by Repository & Abstraction",
-        panelType: "hbar",
-        unit: "ms",
-        sectionId: "sec-ci",
-        tabId: "tab-ci-repo",
-        layout: { x: 6, y: 0, w: 6, h: 6 },
-        query: {
-          kind: "promql",
-          query: 'histogram_quantile(0.95, sum by (repository, abstraction, le) (rate(ci_job_duration_bucket{job=~"cicd(/cicd)?"}[5m])))',
-          legendFormat: "{{repository}} ({{abstraction}})",
-        },
-      },
+      // Section 2: Shared CI/CD Pipeline Metrics (Stream 2, namespace = cicd)
+      ...placeCicdWidgets({
+        "ci-total-time-by-step": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 0, w: 6, h: 6 } },
+        "ci-total-time-by-repo": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 6, y: 0, w: 6, h: 6 } },
+        "ci-step-duration-over-time": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 6, w: 12, h: 6 } },
+        "ci-avg-duration-by-step": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 12, w: 4, h: 6 } },
+        "ci-avg-duration-by-repo": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 4, y: 12, w: 4, h: 6 } },
+        "ci-avg-duration-by-abstraction": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 8, y: 12, w: 4, h: 6 } },
+        "ci-step-runs-by-outcome": { sectionId: "sec-ci", tabId: "tab-ci-repo", layout: { x: 0, y: 0, w: 12, h: 6 } },
+        "ci-failure-rate-by-step": { sectionId: "sec-ci", tabId: "tab-ci-repo", layout: { x: 0, y: 6, w: 6, h: 6 } },
+        "ci-failure-rate-by-repo": { sectionId: "sec-ci", tabId: "tab-ci-repo", layout: { x: 6, y: 6, w: 6, h: 6 } },
+      }),
 
       // Section 3 — Tab 1: Workflow Wait & Input Time (Stream 3, namespace = workflows)
       {
@@ -379,4 +584,27 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
       },
     ],
   };
+}
+
+/** Ordered list of all Maple dashboards reconciled from code by `convexTelemetry:syncDashboards`. */
+export function managedObservabilityDashboards(organization: string): ReadonlyArray<ManagedDashboardSpec> {
+  return [
+    {
+      key: CICD_PIPELINE_DASHBOARD_KEY,
+      tag: CICD_PIPELINE_DASHBOARD_TAG,
+      spec: cicdPipelineDashboardSpec(),
+    },
+    {
+      key: JIVE_OBSERVABILITY_DASHBOARD_KEY,
+      tag: JIVE_OBSERVABILITY_DASHBOARD_TAG,
+      spec: jiveObservabilityDashboardSpec(organization),
+    },
+  ];
+}
+
+/** Deterministic SHA-256 hex digest of a `DashboardSpec` used to skip no-op Maple dashboard updates. */
+export async function hashDashboardSpec(spec: DashboardSpec): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(spec));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
