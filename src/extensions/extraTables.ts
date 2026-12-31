@@ -1,6 +1,5 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
-import { npmTrustPrivateTargets } from "./npmTrustSchema";
 
 // A zero-count replay must not erase how much changed in the original transaction.
 const computeMigrations = defineTable({ grants: v.number(), resources: v.number() });
@@ -91,7 +90,6 @@ const computeAlwaysLeases = defineTable({
 
 /** Organization-specific Convex tables merged into the generated schema by `jive-organization cicd build`. */
 export const extraTables = {
-  npmTrustPrivateTargets,
   computeMigrations,
   computeProofs,
   computeAlwaysLeases,

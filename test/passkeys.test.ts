@@ -6,14 +6,10 @@ import { convexTest } from "convex-test";
 import {
   componentsGeneric,
   defineSchema,
-  defineTable,
   makeFunctionReference,
-  mutationGeneric,
   queryGeneric,
-  type DataModelFromSchemaDefinition,
   type FunctionReference,
   type GenericSchema,
-  type QueryBuilder,
   type SchemaDefinition,
 } from "convex/server";
 import { v } from "convex/values";
@@ -21,7 +17,6 @@ import { Array, Option, Predicate, Schema } from "effect";
 import { npmIdentity } from "jive-connector-npm";
 import * as connectors from "../dist/convex/connectors";
 import * as keys from "../dist/convex/keys";
-import * as npmTrust from "../dist/convex/npmTrust";
 import { organization } from "../dist/convex/organization";
 import schema from "../dist/convex/schema";
 import { at, NOTHING, recordOf } from "./answers";
@@ -35,23 +30,13 @@ const verifyP256Signature = async (publicKeySpki: string, data: ArrayBuffer, sig
   return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, signature, data);
 };
 
-const npmComponentSchema = defineSchema({
-  connections: defineTable({
-    organization: v.string(),
-    accountId: v.string(),
-    accountName: v.string(),
-  }).index("by_organization", ["organization"]),
-});
-const npmQuery: QueryBuilder<DataModelFromSchemaDefinition<typeof npmComponentSchema>, "public"> = queryGeneric;
-const componentTarget = v.record(v.string(), v.any());
 type AnySchema = SchemaDefinition<GenericSchema, boolean>;
 const isSchema = (value: unknown): value is AnySchema => Predicate.hasProperty(value, "tables");
 
-/** The functions of the npm component these tests call: its own connect, and the seed of the one below. */
+/** The function of the npm component this test calls: its own connect. */
 interface NpmComponent {
   connection: {
     connect: FunctionReference<"action", "internal", Record<string, unknown>, { readonly connection: string }>;
-    seed: FunctionReference<"mutation", "internal", { organization: string; accountId: string; accountName: string }, string>;
   };
 }
 const isNpmComponent = (component: unknown): component is NpmComponent => Predicate.isNotNullish(component);
@@ -68,48 +53,6 @@ function emptyConnectorModules() {
   };
 }
 
-function npmComponentModules() {
-  return {
-    "./component/_generated/api.ts": async () => ({}),
-    "./component/schema.ts": async () => ({ default: npmComponentSchema }),
-    "./component/connection.ts": async () => ({
-      types: queryGeneric({
-        args: {},
-        handler: async () => [{ provider: "package-registry", type: "package", permissions: ["publish"] }],
-      }),
-      offers: queryGeneric({ args: {}, handler: async () => [] }),
-      forOrganization: npmQuery({
-        args: { organization: v.string() },
-        handler: async (ctx, { organization: org }) => {
-          const rows = await ctx.db
-            .query("connections")
-            .withIndex("by_organization", (q) => q.eq("organization", org))
-            .take(256);
-          return rows.map((row) => ({
-            connection: row._id,
-            account: { id: row.accountId, name: row.accountName },
-            expiresAt: NOTHING,
-          }));
-        },
-      }),
-      seed: mutationGeneric({
-        args: { organization: v.string(), accountId: v.string(), accountName: v.string() },
-        handler: async (ctx, args) => await ctx.db.insert("connections", args),
-      }),
-    }),
-    "./component/trustData.ts": async () => ({
-      targets: queryGeneric({
-        args: { organization: v.string(), connection: v.string(), targets: v.array(componentTarget) },
-        handler: async (_ctx, { targets }) => targets.slice(0, 1).map((target) => ({ ...target, verified: true })),
-      }),
-      ensureAuditedGrants: mutationGeneric({
-        args: { organization: v.string(), connection: v.string(), targets: v.any() },
-        handler: async () => 0,
-      }),
-    }),
-  };
-}
-
 /** jive-connector-npm's own component, as its package ships it. */
 async function realNpmComponent() {
   const folder = resolve(dirname(Bun.resolveSync("jive-connector-npm/convex.config.js", import.meta.dir)));
@@ -122,17 +65,11 @@ async function realNpmComponent() {
   };
 }
 
-function makeFixture(
-  npm: { readonly schema: AnySchema; readonly modules: Record<string, () => Promise<unknown>> } = {
-    schema: npmComponentSchema,
-    modules: npmComponentModules(),
-  },
-) {
+function makeFixture(npm: { readonly schema: AnySchema; readonly modules: Record<string, () => Promise<unknown>> }) {
   const t = convexTest(schema, {
     "./app/_generated/api.ts": async () => ({}),
     "./app/keys.ts": async () => keys,
     "./app/connectors.ts": async () => connectors,
-    "./app/npmTrust.ts": async () => npmTrust,
     ...sessionModules,
   });
   t.registerComponent("packageRegistryNpm", npm.schema, npm.modules);
@@ -328,36 +265,4 @@ test("an owner completes npm's setup step once npm accepts the organization's pa
   } finally {
     delete process.env["NPM_REGISTRY_URL"];
   }
-});
-
-test("npmTrust exposes only read-only status and deploy grant sync, with manual approval-session polling retired", async () => {
-  expect(Object.keys(npmTrust).sort()).toEqual(["eligible", "list", "syncApprovedGrants"]);
-
-  const t = makeFixture();
-  const owner = await adminSession(t, { account: "owner-1" });
-
-  const member = await session(t, { account: "member-1" });
-  const npmId = await t.mutation(npmComponent.connection.seed, {
-    organization,
-    accountId: "npm-acct-1",
-    accountName: "jive-bot",
-  });
-
-  expect(
-    await t.query(makeFunctionReference<"query">("npmTrust:list"), {
-      sessionToken: "jive_org_unknown",
-    }),
-  ).toEqual({});
-  expect(await t.query(makeFunctionReference<"query">("npmTrust:list"), member)).toEqual({});
-  const listed = recordOf(await t.query(makeFunctionReference<"query">("npmTrust:list"), owner));
-  expect(Object.keys(listed)).toEqual([`packageRegistryNpm:${npmId}`]);
-  expect(at(listed, `packageRegistryNpm:${npmId}`)).toEqual([
-    {
-      packageName: "@jive-sh/jive",
-      repository: "jive-sh/jive",
-      workflowFile: "pipeline.yml",
-      environment: "latest",
-      verified: true,
-    },
-  ]);
 });

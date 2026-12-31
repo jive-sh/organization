@@ -160,10 +160,6 @@ or the organization runs it (self-hosted), as the organization chose when it was
   browser extension page-flow automation
   ([jive-sh/jive-abstract-connector#3](https://github.com/jive-sh/jive-abstract-connector/issues/3),
   [jive-sh/extension#1](https://github.com/jive-sh/extension/issues/1)) and embedded WebViews.
-- `npmTrust.ts` provides read-only npm trusted-publisher status (`npmTrust:list`, `npmTrust:eligible`) and deploy-time
-  audited grant enrolment (`npmTrust:syncApprovedGrants`). The retired manual approval-session polling actions,
-  single-package first-release pilot, and manual "Approve on npm" / 5-minute 2FA skip UI
-  ([jive-sh/app#13](https://github.com/jive-sh/app/pull/13)) have been removed.
 - The workflow platform starts workers through the existing `computeDigitalOcean` connector. On activation,
   the platform schedules `computeLauncher:wake` once per minute. Each wake starts a launch turn and schedules the next wake. The app supplies the installed workflows, bindings and
   worker sessions. The platform records each launch in `computeLaunches`, counts live workers against the workflow’s limits,
