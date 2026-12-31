@@ -101,6 +101,12 @@ export const computeProvider = resourceProvider(compute);
 export const observabilityProvider = resourceProvider(observability);
 export const staticSiteHostProvider = resourceProvider(staticSiteHost);
 
+export const jiveShOrganization = gitHostProvider.resource(
+  "organization",
+  { connector: github, id: "jive-sh" },
+  { ...RESOURCE_METADATA_DEFAULTS, maybeImmutableId: Option.some("214628231"), maybeName: Option.some("jiveShOrganization") },
+);
+
 export const organizationRepo = gitHostProvider.resource(
   "repository",
   { connector: github, id: "jive-sh/organization" },
@@ -235,6 +241,7 @@ export const organizationDefinition = createOrganization({
     dependencyUpdates,
   ],
   resources: [
+    jiveShOrganization,
     coreRepositories,
     edgeRepo,
     packageIndexRepo,

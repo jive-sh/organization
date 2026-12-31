@@ -32,6 +32,7 @@ import {
   computeCheckWorkers,
   coreRepositories,
   docsSite,
+  jiveShOrganization,
   observabilityDashboards,
   observabilityMetrics,
   organizationDefinition,
@@ -294,6 +295,9 @@ describe("jive-sh declarative organizationDefinition", () => {
     expect(organizationDefinition.name).toBe(organization);
     expect(organizationDefinition.teamNames).toEqual([ADMIN_TEAM, "engineering", "operators"]);
     expect(Option.map(organizationDefinition.findTeam(ADMIN_TEAM), (team) => team.capabilities)).toEqual(Option.some(["*"]));
+    expect(jiveShOrganization.id).toBe("jive-sh");
+    expect(jiveShOrganization.maybeImmutableId).toEqual(Option.some("214628231"));
+    expect(organizationDefinition.resources).toContain(jiveShOrganization);
     expect(organizationRepo.id).toBe("jive-sh/organization");
     expect(abstractOrganizationRepo.id).toBe("jive-sh/jive-abstract-organization");
     expect(coreRepositories.resources.map((resource) => resource.id)).toEqual(["jive-sh/organization", "jive-sh/jive-abstract-organization"]);
@@ -506,7 +510,17 @@ describe("teams Convex functions and permission enforcement", () => {
     expect(groups.canConnect).toBe(false);
     const discovered = await t.query(fns.connectors.discover, alice);
     expect(discovered.status).toBe("discovered");
-    if (discovered.status === "discovered") expect(discovered.canManage).toBe(false);
+    if (discovered.status === "discovered") {
+      expect(discovered.canManage).toBe(false);
+      expect(discovered.declaredResources).toContainEqual({
+        provider: "git-host",
+        resourceType: "organization",
+        connectorMount: "github",
+        id: "jive-sh",
+        immutableId: "214628231",
+        name: "jiveShOrganization",
+      });
+    }
     await expect(
       t.action(fns.keys.signPasskeyAssertion, {
         ...alice,
