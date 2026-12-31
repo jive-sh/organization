@@ -184,54 +184,125 @@ for changed in '.state.kind="failed"' '.args[0].generation="previous"' '.name="a
   wakeObservation <<<"[$changedWake]" | jq -e '.verified == false' >/dev/null
 done
 
-# The computeCheck task, against a Convex CLI stand-in that answers each call from its scenario and fails any other.
+# The computeCheck tasks, against a Convex CLI stand-in that plays its scenario out on a clock of its own: `sleep` moves
+# the clock and `date` reads it. It answers each call from the scenario as it stands at that moment and fails any other.
 task=$work/task
 mkdir -p "$task/node_modules/.bin" "$task/home"
 cp -R ci package.json "$task/"
-printf '#!/usr/bin/env bash\n' > "$work/bin/sleep"
+cat > "$work/bin/sleep" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 =~ ^[0-9]+$ ]] || exit 1
+echo $(( $(cat "$HOME/clock") + $1 * 1000 )) > "$HOME/clock"
+STUB
+cat > "$work/bin/date" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "+%s%3N" ]] || exit 1
+cat "$HOME/clock"
+STUB
+# What the launcher and the connector hold at `$clock`, for the requests made so far and the machines drained so far.
+# The first machine starts 40 seconds after the first request and runs it from 60 to 62 seconds; the second task runs on
+# it 2 seconds after its request. A machine stops 121 seconds after its last task and is removed 4 seconds later.
+cat > "$work/world.jq" <<'WORLD'
+def s: . * 1000;
+"jive-compute-test/computecheck-0123456789abcdef" as $w1 | "jive-compute-test/computecheck-fedcba9876543210" as $w2 |
+(if $scenario == "unknownMachine" then "jive-compute-test/computecheck-aaaaaaaaaaaaaaaa" else $w1 end) as $ran |
+$state.requests[0] as $r1 | $state.requests[1] as $r2 |
+(if $scenario == "renewal" then [] else
+  [{task: "task-1", worker: $ran, start: ($r1 + (60 | s)), end: ($r1 + (62 | s)), ok: true}] +
+  (if $r2 == null then [] elif $scenario == "otherMachine" then
+    [{task: "task-2", worker: $w2, start: ($r2 + (50 | s)), end: ($r2 + (52 | s)), ok: true}]
+  else [{task: "task-2", worker: $ran, start: ($r2 + (2 | s)), end: ($r2 + (4 | s)), ok: ($scenario != "secondFailed")}] end)
+end) as $runs |
+(if $r1 == null then [] else [{worker: $w1, startedAt: ($r1 + (40 | s))}] end +
+  (if $r2 != null and ($scenario == "otherMachine" or $scenario == "extraMachine") then [{worker: $w2, startedAt: ($r2 + (40 | s))}] else [] end)
+) as $machines |
+[$machines[] | . as $m |
+  ([$runs[] | select(.worker == $m.worker) | .end] | max // $m.startedAt) as $lastWork |
+  (if $scenario == "exit1" then 1 else 0 end) as $exit |
+  ($state.drained[$m.worker]) as $drainedAt |
+  (if $scenario == "stuck" then (if $drainedAt == null then null else $drainedAt + (10 | s) end)
+    elif $scenario == "noIdle" then $lastWork + (5 | s) else $lastWork + (121 | s) end) as $stopAt |
+  (if $stopAt == null or $scenario == "notRemoved" then null else $stopAt + (4 | s) end) as $removedAt |
+  select($clock >= $m.startedAt) |
+  if $scenario == "renewal" then
+    {launch: {worker: $m.worker, workflow: "computeCheck", state: "ended", exitCode: null, startedAt: $m.startedAt, endedAt: $m.startedAt,
+      result: "not started: refreshing the sign-in failed: the account's sign-in is no longer accepted; sign in again"}, record: null}
+  else
+    ($stopAt != null and $clock >= $stopAt) as $stopped | ($removedAt != null and $clock >= $removedAt) as $removed |
+    {launch: ({worker: $m.worker, workflow: "computeCheck", startedAt: $m.startedAt} +
+       if $removed then {state: "ended", exitCode: $exit, endedAt: $removedAt,
+         result: (if $drainedAt != null then "drained by the compute check: the machine did not stop by itself"
+           elif $exit == 0 then "succeeded" else "failed" end)}
+       else {state: "running", result: null, exitCode: null, endedAt: null} end),
+     record: {worker: $m.worker, caller: {organization: "jive-sh", holder: "workflow:computeCheck"},
+       state: (if $stopped then (if $exit == 0 then "succeeded" else "failed" end) else "running" end),
+       exitCode: (if $stopped then $exit else null end), endedAt: (if $stopped then $stopAt else null end),
+       machineRemovedAt: (if $removed then $removedAt else null end)}}
+  end
+] as $live |
+{
+  launches: [$live[].launch],
+  records: [$live[].record | select(. != null)],
+  tasks: [range($state.requests | length) as $i | "task-\($i + 1)" as $id |
+    ([$runs[] | select(.task == $id and $clock >= .start)] | map(
+      ($clock >= .end) as $ended |
+      {step: "onMachine", worker: ("compute:" + .worker), startedAt: .start, endedAt: (if $ended then .end else null end),
+       status: (if $ended | not then "running" elif .ok then "ended" else "failed" end),
+       endState: (if $ended and .ok then "checked" else null end),
+       error: (if $ended and (.ok | not) then "a file read back from the organization differs from what was written" else null end),
+       note: (if $ended and .ok then "ran on the fixture" else null end)})) as $stepRuns |
+    {id: $id, workflow: "computeCheck", fields: {requestedBy: "7-1"}, files: [], places: [], stepRuns: $stepRuns} |
+    if any($stepRuns[]; .endState == "checked") then
+      .endedAs = "checked" | .fields.machine = ($stepRuns[0].worker | ltrimstr("compute:")) | .files = [{name: "machine.json"}]
+    else . end]
+}
+WORLD
 cat > "$task/node_modules/.bin/convex" <<'STUB'
 #!/usr/bin/env bash
 scenario=$(cat "$HOME/scenario")
 printf '%s\n' "$*" >> "$HOME/calls"
-now=$(cat "$HOME/now")
-worker=jive-compute-test/computecheck-0123456789abcdef
-result=succeeded
-[[ $scenario == checked ]] ||
-  result="not started: refreshing the sign-in failed: the account's sign-in is no longer accepted; sign in again"
-launch=$(jq -cn --arg worker "$worker" --arg result "$result" --argjson now "$now" '
-  {worker:$worker,workflow:"computeCheck",state:"ended",result:$result,
-   exitCode:(if $result == "succeeded" then 0 else null end),startedAt:$now,endedAt:$now}')
+clock=$(cat "$HOME/clock")
+state=$(cat "$HOME/state")
+world=$(jq -cn --arg scenario "$scenario" --argjson clock "$clock" --argjson state "$state" -f "$HOME/world.jq")
+worker='"jive-compute-test/computecheck-[0-9a-f]{16}"'
 case "$*" in
   'run workflows:counts {"workflow":"computeCheck"}')
-    jq -cn --argjson queued "$([[ $scenario == busy ]] && echo 1 || echo 0)" \
-      '{lines:[{line:"toOnMachine",tasks:$queued}],steps:[{step:"onMachine",tasks:0}]}' ;;
-  'run computeProof:activeWorkers {"proofOnly":false}') echo '[]' ;;
-  'run --component computeDigitalOcean records:inPool {"organization":"jive-sh","pool":"jive-compute-test"}') echo '[]' ;;
+    queued=0
+    [[ $scenario == busy ]] && queued=1
+    [[ $scenario == busyAfter ]] && queued=$(jq '.requests | length / 2 | floor' <<<"$state")
+    jq -cn --argjson queued "$queued" '{lines:[{line:"toOnMachine",tasks:$queued}],steps:[{step:"onMachine",tasks:0}]}' ;;
+  'run computeProof:activeWorkers {"proofOnly":false}') jq -c '[.launches[] | select(.state != "ended") | {worker}]' <<<"$world" ;;
+  'run --component computeDigitalOcean records:inPool {"organization":"jive-sh","pool":"jive-compute-test"}')
+    jq -c '[.records[] | select(.machineRemovedAt == null or .endedAt == null)]' <<<"$world" ;;
   'run --component computeDigitalOcean connection:forOrganization {"organization":"jive-sh"}')
-    jq -cn --arg status "$([[ $scenario == checked ]] && echo Connected || echo SignInExpired)" \
+    jq -cn --arg status "$([[ $scenario == renewal ]] && echo SignInExpired || echo Connected)" \
       '[{connection:"jd77bzafvry012w90k8majqqed8ke9j3",account:{id:"team-1"},expiresAt:1,resources:[],status:{_tag:$status}}]' ;;
-  'run workflows:createTask {"workflow":"computeCheck","event":"request","fields":{"requestedBy":"7-1"}}') echo '"task-1"' ;;
-  'run workflows:task {"workflow":"computeCheck","task":"task-1"}')
-    jq -cn --argjson launch "$launch" '{id:"task-1",workflow:"computeCheck",fields:{requestedBy:"7-1"},files:[],places:[],stepRuns:[]} |
-      if $launch.result == "succeeded" then
-        .endedAs = "checked" | .fields.machine = $launch.worker | .files = [{name:"machine.json"}] |
-        .stepRuns = [{step:"onMachine",status:"ended",endState:"checked",worker:("compute:" + $launch.worker),
-          startedAt:$launch.startedAt,endedAt:$launch.endedAt,note:"ran on the fixture"}]
-      else . end' ;;
-  'data computeLaunches --limit 20 --format jsonArray') echo "[$launch]" ;;
-  "run computeLauncher:launched {\"worker\":\"$worker\"}") echo "$launch" ;;
-  "run --component computeDigitalOcean records:find {\"organization\":\"jive-sh\",\"worker\":\"$worker\"}")
-    jq -cn --argjson launch "$launch" 'if $launch.result == "succeeded" then
-      {worker:$launch.worker,state:"succeeded",exitCode:0,machineRemovedAt:$launch.endedAt} else null end' ;;
+  'run workflows:createTask {"workflow":"computeCheck","event":"request","fields":{"requestedBy":"7-1"}}')
+    jq -c --argjson clock "$clock" '.requests += [$clock]' <<<"$state" > "$HOME/state"
+    jq -cn --argjson state "$(cat "$HOME/state")" '"task-\($state.requests | length)"' ;;
+  'run workflows:task {"workflow":"computeCheck","task":"task-'[12]'"}')
+    jq -ce --argjson asked "$3" '.tasks[] | select(.id == $asked.task)' <<<"$world" ;;
+  'data computeLaunches --limit 20 --format jsonArray') jq -c '.launches' <<<"$world" ;;
+  'run computeLauncher:launched {"worker":'*'}')
+    [[ $3 =~ ^\{\"worker\":$worker\}$ ]] || exit 1
+    jq -c --argjson asked "$3" '[.launches[] | select(.worker == $asked.worker)] | first' <<<"$world" ;;
+  'run --component computeDigitalOcean records:find {"organization":"jive-sh","worker":'*'}')
+    [[ $5 =~ ^\{\"organization\":\"jive-sh\",\"worker\":$worker\}$ ]] || exit 1
+    jq -c --argjson asked "$5" '[.records[] | select(.worker == $asked.worker)] | first' <<<"$world" ;;
+  'run computeLauncher:settle {"worker":'*'}')
+    [[ $3 =~ ^\{\"worker\":$worker,\"ended\":false,\"result\":\"drained\ by\ the\ compute\ check:\ the\ machine\ did\ not\ stop\ by\ itself\"\}$ ]] || exit 1
+    jq -c --argjson asked "$3" --argjson clock "$clock" '.drained[$asked.worker] //= $clock' <<<"$state" > "$HOME/state"
+    echo null ;;
   *) exit 1 ;;
 esac
 STUB
-chmod +x "$work/bin/sleep" "$task/node_modules/.bin/convex"
+chmod +x "$work/bin/sleep" "$work/bin/date" "$task/node_modules/.bin/convex"
+cp "$work/world.jq" "$task/home/world.jq"
 runTask() {
   printf '%s\n' "$1" > "$task/home/scenario"
   : > "$task/home/calls"
-  # Every record of the scenario is from one moment after the request, however slowly the script starts.
-  echo $(( $(date +%s%3N) + 60000 )) > "$task/home/now"
+  echo 1800000000000 > "$task/home/clock"
+  echo '{"requests":[],"drained":{}}' > "$task/home/state"
   (cd "$task" && env -i PATH="$PATH" HOME="$task/home" GITHUB_ACTIONS=true GITHUB_REPOSITORY=jive-sh/organization \
     GITHUB_REPOSITORY_ID=1477074706 GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch \
     GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=1 COMPUTE_CHECK_APPROVED=jive-compute-test \
@@ -239,20 +310,72 @@ runTask() {
     ACTIONS_ID_TOKEN_REQUEST_URL=https://example.actions.githubusercontent.com/mock ACTIONS_ID_TOKEN_REQUEST_TOKEN=fixture \
     bash ci/compute-check-task.sh 2>/dev/null)
 }
-# Success: the task ends checked, its machine is confirmed removed, and the pool is idle again.
+outcomeOf() { tail -n 1 <<<"$1"; }
+w1=jive-compute-test/computecheck-0123456789abcdef
+w2=jive-compute-test/computecheck-fedcba9876543210
+# Success: the first task starts a new machine, the second runs on it 2 seconds after its request, made 30 seconds after
+# the first ended, and the machine stops by itself 121 seconds after it and is removed. The pool is idle again.
 output=$(runTask checked)
-[[ $(grep -nm1 workflows:counts "$task/home/calls") == 1:* && $(tail -n 1 <<<"$output") == true ]]
-grep -qx '{"task":"task-1"}' <<<"$output"
-grep '"outcome"' <<<"$output" | jq -e '.outcome == "checked" and .machine == "jive-compute-test/computecheck-0123456789abcdef" and
-  .removal.launch == {state:"ended",result:"succeeded",exitCode:0,startedAt:.removal.launch.startedAt,endedAt:.removal.launch.endedAt} and
-  .removal.machine.removed and .step.endState == "checked" and .signIn == "Connected" and
-  all(.seconds[]; type == "number" and . >= 0)' >/dev/null
+[[ $(grep -nm1 workflows:counts "$task/home/calls") == 1:* ]]
+[[ $(grep -c '^{"task":"task-[12]"}$' <<<"$output") == 2 ]]
+if grep -q computeLauncher:settle "$task/home/calls"; then exit 1; fi
+outcomeOf "$output" | jq -e --arg w1 "$w1" '.outcome == "checked" and .failed == [] and all(.checks[]; .) and .machine == $w1 and
+  [.tasks[] | {outcome, machine, endState: .step.endState}] == [range(2) | {outcome:"checked",machine:$w1,endState:"checked"}] and
+  .seconds == {untilLaunch:40,untilFirstOnMachine:20,firstOnMachine:2,secondRequestedAfterFirst:30,untilSecondOnMachine:2,
+    secondOnMachine:2,untilStopped:121,untilRemoved:125,total:221} and
+  .launches == [{worker:$w1,state:"ended",result:"succeeded",exitCode:0}] and
+  .removals == [{worker:$w1,launch:{state:"ended",result:"succeeded",exitCode:0},
+    machine:{created:true,removed:true,state:"succeeded",exitCode:0,failure:null}}] and
+  .drained == [] and .pool == {counts:{queued:0,running:0},launches:0,pendingRemoval:[]} and .signIn == "Connected"' >/dev/null
+# Each failed check fails the run, names itself, and still leaves every machine removed and the pool as it is.
+failsWith() {
+  local scenario=$1 expected=$2 output
+  if output=$(runTask "$scenario"); then echo "The $scenario scenario passed the check" >&2; exit 1; fi
+  outcomeOf "$output" | jq -e --argjson expected "$expected" '.outcome == "failed" and .failed == $expected and
+    all(.removals[]; .launch.state == "ended" and (.machine.removed or (.machine.created | not)))' >/dev/null ||
+    { echo "The $scenario scenario reported $(outcomeOf "$output" | jq -c '{failed,removals}')" >&2; exit 1; }
+  lastOutput=$output
+}
 # A failed renewal: the launch never reached a machine, and its reason is shown in the connector's own words.
-if output=$(runTask renewal); then exit 1; fi
-grep '"outcome"' <<<"$output" | jq -e '.outcome == "notStarted" and .launches == [{worker:"jive-compute-test/computecheck-0123456789abcdef",
-  state:"ended",result:"not started: refreshing the sign-in failed: the account'"'"'s sign-in is no longer accepted; sign in again",
-  exitCode:null}] and .removal.machine == {created:false,removed:false} and .signIn == "SignInExpired" and .step == null' >/dev/null
+failsWith renewal '["firstChecked","secondChecked","sameMachine","stoppedByItself","removedAfterIdle"]'
+outcomeOf "$lastOutput" | jq -e --arg w1 "$w1" '.tasks == [{task:"task-1",outcome:"notStarted",machine:null,step:null},null] and
+  .launches == [{worker:$w1,state:"ended",exitCode:null,
+    result:"not started: refreshing the sign-in failed: the account'"'"'s sign-in is no longer accepted; sign in again"}] and
+  .removals[0].machine == {created:false,removed:false} and .signIn == "SignInExpired"' >/dev/null
+# The second task runs on a second machine, after the first has gone.
+failsWith otherMachine '["sameMachine","oneMachine","removedAfterIdle"]'
+outcomeOf "$lastOutput" | jq -e --arg w2 "$w2" '.tasks[1].machine == $w2 and (.removals | length) == 2' >/dev/null
+# A second machine starts beside the warm one.
+failsWith extraMachine '["oneMachine"]'
+# The second task's step fails on the warm machine.
+failsWith secondFailed '["secondChecked"]'
+outcomeOf "$lastOutput" | jq -e '.tasks[1] | .outcome == "stepFailed" and .step.error != null' >/dev/null
+# The machine ends with exit code 1, as its watchdog ends it.
+failsWith exit1 '["stoppedByItself"]'
+# The machine stops 5 seconds after its last task instead of waiting for another.
+failsWith noIdle '["removedAfterIdle"]'
+outcomeOf "$lastOutput" | jq -e '.seconds.untilStopped == 5' >/dev/null
+# The machine never stops by itself: 300 seconds after its last task the check drains it through the launcher, once,
+# and waits until it is removed.
+failsWith stuck '["stoppedByItself","removedAfterIdle"]'
+[[ $(grep -c '^run computeLauncher:settle ' "$task/home/calls") == 1 ]]
+outcomeOf "$lastOutput" | jq -e --arg w1 "$w1" '.drained == [$w1] and
+  .launches == [{worker:$w1,state:"ended",result:"drained by the compute check: the machine did not stop by itself",exitCode:0}]' >/dev/null
+# A task left queued at the end keeps the pool from being idle.
+failsWith busyAfter '["poolIdle"]'
+outcomeOf "$lastOutput" | jq -e '.pool.counts.queued == 1' >/dev/null
+# Both tasks run on a machine none of this check's launches started.
+failsWith unknownMachine '["firstChecked","removedAfterIdle"]'
+# The machine stops after its wait but is never confirmed removed: the check drains it, waits until its deadline and
+# fails, naming the machine that is left.
+if output=$(runTask notRemoved); then exit 1; fi
+outcomeOf "$output" | jq -e --arg w1 "$w1" '.failed == ["stoppedByItself","removedAfterIdle","poolIdle"] and .drained == [$w1] and
+  .removals == [{worker:$w1,launch:{state:"running",result:null,exitCode:null},
+    machine:{created:true,removed:false,state:"succeeded",exitCode:0,failure:null}}]' >/dev/null
 # A queued task or a live machine in the pool stops the check before it requests anything.
 if runTask busy >/dev/null; then exit 1; fi
 if grep -q workflows:createTask "$task/home/calls"; then exit 1; fi
-echo "Compute check task reports its outcome, timings, launch reasons and machine removal."
+# No line the check prints holds the deployment's key.
+output=$(runTask checked)
+if grep -qF 'fiery-rat-314' <<<"$output"; then exit 1; fi
+echo "Compute check tasks report a warm machine's reuse, self-stop and removal, each failed check, and drain a stuck machine."

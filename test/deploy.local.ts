@@ -195,6 +195,13 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
         id: "decomp/build",
       }),
     ).toMatchObject({ status: "refused" });
+    // A warm machine's two calls to its launcher are public, and answer a session that is no live launch's only that it may not.
+    const machineCall = { worker: "jive-compute-test/unknown", sessionToken };
+    expect(await newClient().mutation(makeFunctionReference<"mutation">("computeLauncher:renew"), machineCall)).toEqual({
+      status: "refused",
+      reason: "no live launch has this session",
+    });
+    expect(await newClient().query(makeFunctionReference<"query">("computeLauncher:waiting"), machineCall)).toEqual({ status: "stop" });
     for (const method of ["createFilesystem", "removeFilesystem", "createVolume", "removeVolume"]) {
       const args = method.startsWith("create") ? { spec: {} } : { id: "jive-compute-test/fixture" };
       expect(await newClient().action(makeFunctionReference<"action">("compute:" + method), { ...args, sessionToken })).toMatchObject({ status: "refused" });

@@ -14,7 +14,8 @@ or the organization runs it (self-hosted), as the organization chose when it was
     `commandDocMaintenance` task for each configured project tab. The Contents step requires a worker with
     the document-scoped `ContentsDocs` connection.
   - `computeCheck` and `computeMountCheck` from `jive-agentic-workflow-compute-check`. The first checks a
-    platform-started worker and the file store. The second tests a read-only mount when explicitly bound.
+    platform-started worker and the file store, and keeps its machine warm for 120 seconds after each task. The
+    second tests a read-only mount when explicitly bound.
   - `commentAnswering` from
     `jive-agentic-workflow-comment-answering`, which answers the comments members leave on the elements of its
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
@@ -189,9 +190,16 @@ or the organization runs it (self-hosted), as the organization chose when it was
 The release manifest binds `computeCheck.machines` and `computeMountCheck.machines` to the same named
 `computeCheckWorkers` pool, `jive-compute-test`, on
 `computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`. The workflow declares its command, internet
-access, one CPU, 1 GiB of memory, a 600-second deadline, at most one worker and `filesystems: []`.
+access, one CPU, 1 GiB of memory, a 600-second limit per task, at most one worker and `filesystems: []`.
 An ordinary `request` with empty fields runs `computeCheck › onMachine` and retains `machine.json`.
 Deploying this manifest creates no storage.
+
+`computeCheck` keeps its machine warm (`keepWarm: { kind: "idle", seconds: 120 }`, `@jive-sh/workflow-platform`
+6.2.0): the machine waits 120 seconds after each task for the next one, then exits with code 0 and is removed. A warm
+machine has no fixed lifetime. It renews its session between tasks and watches for its next task through
+`computeLauncher:renew` and `computeLauncher:waiting`, which
+[`src/extensions/computeLauncher.ts`](src/extensions/computeLauncher.ts) exports as public functions. Both answer
+only about the launch whose current session the caller presents. `computeMountCheck` keeps no machine warm.
 
 Each workflow declares only `run` on its worker pool. Its holder can start, inspect and remove its own
 workers through `createBound`, `getBound` and `removeBound`. The installation supplies the pool ID,
@@ -207,7 +215,7 @@ The previous installation used the launcher only for `computeCheck`. `skillRefin
 workers. They submit and retract feedback at `/worker/feedback` and `/worker/feedback/retract`. `commandDocMaintenance`,
 `commandDocMaintenanceHourly` and `commentAnswering` have no machine declaration.
 
-### Run one computeCheck task
+### Run the compute check
 
 Dispatch the pipeline on `main` with `compute_mode` set to `check`, `compute_head` set to the full SHA of
 `main`'s head, and `compute_approval` set to `jive-compute-test`. Leave `package`, `version` and `expected_head`
@@ -222,25 +230,39 @@ gh workflow run pipeline.yml --repo jive-sh/organization --ref main \
 The run deploys nothing. A push never reaches this mode, because a push deploys before any input is read. The run
 makes every check `readback` makes, then runs `readback` itself, and stops if the readback fails. If the queue is
 empty and no `jive-compute-test` machine is live or awaiting removal (`ci/compute-quiescence.sh --require-idle`),
-`ci/compute-check-task.sh` calls `workflows:createTask` for `computeCheck` with `requestedBy` set to
-`<run id>-<attempt>`. The launcher then starts a machine for the task on one of its wakes. The run waits up to 30
-minutes for three things: the task to end, `computeCheck › onMachine` to fail, or a launch to end
-`not started: <reason>`. It then waits for the launcher to end the launch and for the connector to record that
-the machine was removed.
+`ci/compute-check-task.sh` proves that the launcher starts a machine, keeps it warm and removes it:
 
-The run's last JSON line before the idle check gives the following:
-- `outcome`: the task's end state (`checked`), `stepFailed`, `notStarted` or `notEndedInTime`.
-- `seconds`: the time until the launch, until the step started, on the machine, until removal, and in total.
+1. It calls `workflows:createTask` for `computeCheck` with `requestedBy` set to `<run id>-<attempt>`. The launcher
+   starts a new machine for the task on one of its wakes. The run waits for the task to end,
+   `computeCheck › onMachine` to fail, or a launch to end `not started: <reason>`.
+2. Once the first task ends `checked`, it waits until 30 seconds after the step ended and requests a second task the
+   same way. The second task should run on the same machine, with no new launch.
+3. It waits for every machine the tasks started to stop and be removed. The machine stops by itself 120 seconds
+   after its last task. One still running 300 seconds after the last step ended is drained through the launcher's
+   internal `computeLauncher:settle`, which tells the machine to stop and then removes it, and the run fails.
+4. It checks that the pool is idle again.
+
+The run waits up to 30 minutes in all. Its last line is one JSON object:
+- `outcome`: `checked` when every check holds, otherwise `failed`. `failed` lists the checks that did not hold.
+- `checks`: `firstChecked` (the first task ended `checked` on a machine this run's launch started),
+  `secondChecked`, `sameMachine` (the second task ran on the first task's machine), `oneMachine` (no other launch
+  started), `stoppedByItself` (every machine exited with code 0 and none was drained), `removedAfterIdle` (the machine
+  stopped 120 to 300 seconds after the second task ended, and was removed) and `poolIdle`.
+- `tasks`: each task's outcome (`checked`, `stepFailed`, `notStarted`, `notEndedInTime` or `notRequested`), its
+  machine, and its step's end state, error and note.
+- `seconds`: the time until the launch, until the first step started, on the machine for the first step, from the
+  first step's end to the second request, from the second request until its step started, on the machine for the
+  second step, from the second step's end until the machine stopped and until it was removed, and in total.
 - `launches`: each launch's result, in the launcher's words. A failed DigitalOcean sign-in renewal reads
   `not started: refreshing the sign-in failed: …`.
-- `step`: the step's end state, error and note.
-- `removal`: whether the connector created the machine, whether it removed it, and DigitalOcean's `failure`,
-  if any.
+- `removals`: for each machine, whether the connector created it and removed it, its state and exit code, and
+  DigitalOcean's `failure`, if any.
+- `drained`: the machines the run drained.
+- `pool`: the queue counts, the number of live launches and the machines awaiting removal at the end.
 - `signIn`: the status of the DigitalOcean connection (`Connected`, `SignInExpired` or `SetupIncomplete`).
 
-The run succeeds only when the task ends `checked`, its machine is removed and the pool is idle again. After a
-launch that never reached a machine, the task stays queued, and the launcher retries it on each wake. It runs
-once the connection works again.
+The run succeeds only when `outcome` is `checked`. After a launch that never reached a machine, the task stays
+queued, and the launcher retries it on each wake. It runs once the connection works again.
 
 ### Upgrade without overlapping launchers
 

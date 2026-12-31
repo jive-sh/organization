@@ -12,7 +12,7 @@
         "jive-abstract-organization": "0.88.3",
         "jive-agentic-workflow-command-doc-maintenance": "0.6.0",
         "jive-agentic-workflow-comment-answering": "0.9.4",
-        "jive-agentic-workflow-compute-check": "0.7.0",
+        "jive-agentic-workflow-compute-check": "0.8.0",
         "jive-agentic-workflow-dependency-updates": "0.2.0",
         "jive-agentic-workflow-skill-refinement": "0.11.0",
         "jive-connector-cloudflare": "0.6.0",
@@ -246,7 +246,7 @@
 
     "jive-agentic-workflow-comment-answering": ["jive-agentic-workflow-comment-answering@0.9.4", "", { "dependencies": { "jive-resource-provider-classifier": "0.2.1", "workflow-platform-v1": "npm:@jive-sh/workflow-platform@1.18.1" }, "peerDependencies": { "@jive-sh/workflow-platform": "^6.1.0", "effect": "^4.1.7" } }, "sha512-iflqswhv7XKclH6kxrrzxnhRe1jY8gOiZsIcSlqaT28SM/8ZHAKm6R2xFRvHiWCDfx+61YEi82ksB5A+2wnr1A=="],
 
-    "jive-agentic-workflow-compute-check": ["jive-agentic-workflow-compute-check@0.7.0", "", { "peerDependencies": { "@jive-sh/workflow-platform": "^5.0.0", "effect": "^4.1.7" } }, "sha512-zXlHFVwy7mPWcXEkm5yTtQhR4ZXZzRKrlTlkJf0LU3gnWhxC6DJ9vvSNI+5d6lvRFPZfbfrxwmih7UX8d+Noow=="],
+    "jive-agentic-workflow-compute-check": ["jive-agentic-workflow-compute-check@0.8.0", "", { "peerDependencies": { "@jive-sh/workflow-platform": "^6.2.0", "effect": "^4.1.7" } }, "sha512-1qOaClww5XCN8RO5Ly+6in06b52S0RbXC4riR86m8EGPsQSR/g5bUdisysBxABoZspPMYgHf2dbVfTdV1la2xQ=="],
 
     "jive-agentic-workflow-dependency-updates": ["jive-agentic-workflow-dependency-updates@0.2.0", "", { "dependencies": { "jive-resource-provider-git-host": "0.6.0" }, "peerDependencies": { "@jive-sh/workflow-platform": "^6.1.0", "effect": "^4.1.7" } }, "sha512-sVchGDlhZmtczROy18MbtJYeyL4hMtaorP0MYxHIIrQtk1YN1DYHeG22smpQmpE4fBvseqWY97I02XgYJxXl6w=="],
 

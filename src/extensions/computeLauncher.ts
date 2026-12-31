@@ -14,7 +14,10 @@ import { connectors, organization } from "./installed";
 import { workflows } from "./installedWorkflows";
 import type schema from "./schema";
 
-/** The platform installs its own recurring wake when preparation activates this module. */
+/**
+ * The platform installs its own recurring wake when preparation activates this module. `renew` and `waiting` are the only
+ * public ones: a warm machine calls them with its own session, and they answer only about that machine's launch.
+ */
 export const {
   prepare: prepareComponent,
   wake,
@@ -23,6 +26,8 @@ export const {
   claim,
   settle,
   launched,
+  renew,
+  waiting,
 } = computeLauncherFunctions({
   maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
   organization,

@@ -5,7 +5,7 @@ import * as worker from "@jive-sh/workflow-platform/component/worker.ts";
 import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts";
 import { convexTest } from "convex-test";
 import { defineSchema, internalActionGeneric, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server";
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 import { Array, Option, Record, Schema } from "effect";
 import { sessionModules, workerClient } from "./sessions";
 import { SESSION_SYNC_SECRET_VARIABLE } from "jive-abstract-organization/app/index.js";
@@ -92,6 +92,8 @@ export async function fixture({
   readonly proofGrants: Array<ReadonlyArray<string>>;
 }) {
   const sessions = new Map<string, string>();
+  /** What the launcher asked the connector to create, by worker. */
+  const specs = new Map<string, Infer<typeof compute.resourceTypes.worker.spec>>();
   const t = convexTest(schema, {
     ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
@@ -188,6 +190,7 @@ export async function fixture({
           } else expect(spec.filesystems).toEqual([]);
           if (creators.has(name) && !owns(caller.holder, name)) return { status: "refused", reason: "different creator" };
           sessions.set(name, Option.getOrThrow(Record.get(spec.environment, "JIVE_ORG_SESSION_TOKEN")));
+          specs.set(name, spec);
           creators.set(name, caller.holder);
           lifecycle.push("createBound " + name);
           return { status: "ready", resource: resourceOf(name, false) };
@@ -237,7 +240,7 @@ export async function fixture({
     });
   }
   if (withProofBindings) await t.mutation(bind, { workflow, resource: "inputs", connection, instance: share, immutableId: reservedShareId });
-  return Object.assign(t, { lifecycle, placement, sessions });
+  return Object.assign(t, { lifecycle, placement, sessions, specs });
 }
 export type Fixture = Awaited<ReturnType<typeof fixture>>;
 /** The proof begins with nothing bound to its input. */
