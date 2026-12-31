@@ -48,7 +48,7 @@ phase=release
 # The run reads one connection and one pool: the ones the manifest binds the workers to.
 jq -e --arg c "$attachment" --arg p "$pool" '
   [.jive.organization.namedResources[] | select(.name == "computeCheckWorkers")] ==
-    [{provider:"compute",type:"worker",name:"computeCheckWorkers",connection:$c,instance:$p}]' package.json >/dev/null
+    [{name:"computeCheckWorkers",provider:"compute",resourceType:"worker",id:$p,connector:("digitalocean." + ($c | ltrimstr("computeDigitalOcean:")))}]' package.json >/dev/null
 # Each package this path runs is installed at the version its owner pins, so a stale install stops here. A package that
 # another one brings is in that one's own folder where the top level holds another version.
 pins=()

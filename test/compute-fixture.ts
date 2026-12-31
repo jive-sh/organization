@@ -31,9 +31,10 @@ export const component = platformOf(workflow);
 export const take = makeFunctionReference<"mutation">("workers:take");
 export const claim = makeFunctionReference<"mutation">("computeLauncher:claim");
 export const workerPool = Option.getOrThrow(Array.findFirst(manifest.jive.organization.namedResources, (entry) => entry.name === "computeCheckWorkers"));
-export const connection = workerPool.connection;
 export const MOUNT = "computeDigitalOcean";
-export const localConnection = connection.slice(`${MOUNT}:`.length);
+/** The pool's connection as the deploy binds it: `digitalocean.<id>` on the connector mounted as computeDigitalOcean. */
+export const localConnection = workerPool.connector.slice("digitalocean.".length);
+export const connection = `${MOUNT}:${localConnection}`;
 export const pool = "jive-compute-test";
 export const share = `${pool}/data`;
 const siteUrl = "https://fixture.convex.site";
@@ -231,14 +232,14 @@ export async function fixture({
   });
   const bind = makeFunctionReference<"mutation">("workflows:bindResource");
   for (const entry of manifest.jive.organization.resources) {
-    expect(entry).toMatchObject({ provider: "compute", name: workerPool.name, resource: "machines", type: "worker" });
+    expect(entry).toMatchObject({ name: workerPool.name, resource: "machines" });
     await t.mutation(bind, {
       workflow: entry.workflow,
       resource: entry.resource,
-      provider: entry.provider,
-      type: entry.type,
+      provider: workerPool.provider,
+      type: workerPool.resourceType,
       connection,
-      instance: workerPool.instance,
+      instance: workerPool.id,
     });
   }
   if (withProofBindings) await t.mutation(bind, { workflow, resource: "inputs", connection, instance: share, immutableId: reservedShareId });

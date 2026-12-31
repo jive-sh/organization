@@ -20,6 +20,7 @@ import manifest from "../../package.json";
 import { computeScope } from "./computeScope";
 import { workflows } from "./installedWorkflows";
 import { platformOf } from "./platform";
+import { connectors } from "./installed";
 import { maybePoolConnectionOf } from "./proofPool";
 import { internalReference } from "./references";
 import { filesystemCreation, readyProofShare } from "./extraTables";
@@ -38,7 +39,7 @@ const pool = computeScope.workerScopedPool;
 const temporaryFilesystem = pool + "/compute-check-temporary";
 const mountPath = "/mnt/compute-check";
 const installation = manifest.jive.organization;
-const maybeConnection = maybePoolConnectionOf(installation, { workflow, pool });
+const maybeConnection = maybePoolConnectionOf(installation, { workflow, pool }, connectors);
 const isPoolConnection = (connection: string) => Option.contains(maybeConnection, connection);
 
 type Task = FunctionReturnType<ComponentApi["tasks"]["get"]>;

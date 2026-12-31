@@ -176,11 +176,13 @@ or the organization runs it (self-hosted), as the organization chose when it was
   gated by `pipelineJobOf`. `connectors:groups` answers each account's status
   (`Connected`, `SetupIncomplete` or `SignInExpired`) and its setup steps. npm's one step, adding the organization's
   passkey to the npm account, is completed by an owner through `connectors:completeSetupStep`, once npm accepts the
-  passkey. `compute.ts` runs DigitalOcean
-  workers and filesystems (`compute:run`, `get`, `remove`, `createFilesystem`, `removeFilesystem`, an owner's `allow`),
-  and `http.ts` takes each worker's report at `/connectors/compute/digitalocean/worker-report`. Existing member actions
-  `compute:createVolume` and `compute:removeVolume` and their CI aliases retain the same caller checks. Workflows get
-  only their declared bindings.
+  passkey. `compute.ts` exports only an owner's `compute:allow` over the DigitalOcean connection, and `http.ts` takes each
+  worker's report at `/connectors/compute/digitalocean/worker-report`. People and jobs run, read and remove DigitalOcean
+  workers and filesystems through `connectors:on` (`/ci/connectors/on` for a job), as `{ provider: "compute", resource:
+  "worker" | "filesystem", action: "create" | "get" | "remove", args }`; `compute:run`, `get`, `remove`,
+  `createFilesystem`, `removeFilesystem`, `createVolume`, `removeVolume` and `/ci/compute/*` are gone
+  (`jive-abstract-organization` 0.98.0). Name the connection with `connector`: a call that names none runs on the
+  organization's default for `compute`, or its first connected one. Workflows get only their declared bindings.
 - `keys.ts` exports the organization's passkey (P-256) and SSH (Ed25519) key storage and signing APIs
   (`keyFunctions({ organization })`, backed by `keyTables` in `schema.ts`, introduced in `jive-abstract-organization`
   0.33.0). Private keys stay sealed under `CONNECTION_KEY` and never leave this Convex deployment; central-server
@@ -217,8 +219,10 @@ or the organization runs it (self-hosted), as the organization chose when it was
 ## Compute check
 
 The release manifest binds `computeCheck.machines`, `computeAlwaysCheck.machines` and `computeMountCheck.machines` to
-the same named `computeCheckWorkers` pool, `jive-compute-test`, on
-`computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`. The workflow declares its command, internet
+the same named `computeCheckWorkers` pool, `jive-compute-test`, on the connector
+`digitalocean.jd77bzafvry012w90k8majqqed8ke9j3`, which the deploy binds as
+`computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`. Each binding names the pool (`{ workflow, resource, name }`), and
+the named resource gives its provider, type, id and connector (`jive-abstract-organization` 0.98.0). The workflow declares its command, internet
 access, one CPU, 1 GiB of memory, a 600-second limit per task, at most one worker and `filesystems: []`.
 An ordinary `request` with empty fields runs `computeCheck › onMachine` and retains `machine.json`.
 Deploying this manifest creates no storage.

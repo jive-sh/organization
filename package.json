@@ -3,15 +3,15 @@
   "license": "MIT",
   "name": "jive-sh-organization",
   "description": "The jive-sh organization: its Convex server, which installs its connectors and workflows, deployed to the organization's Convex server on Jive.",
-  "version": "0.60.1",
+  "version": "0.61.0",
   "private": true,
   "type": "module",
   "dependencies": {
     "@effect/platform-bun": "4.1.7",
-    "@jive-sh/workflow-platform": "6.12.0",
+    "@jive-sh/workflow-platform": "6.12.2",
     "convex": "1.51.0",
     "effect": "4.1.7",
-    "jive-abstract-organization": "0.96.0",
+    "jive-abstract-organization": "0.98.0",
     "jive-agentic-workflow-command-doc-maintenance": "0.6.0",
     "jive-agentic-workflow-comment-answering": "0.9.4",
     "jive-agentic-workflow-compute-check": "0.10.0",
@@ -53,46 +53,38 @@
         {
           "workflow": "computeCheck",
           "resource": "machines",
-          "provider": "compute",
-          "name": "computeCheckWorkers",
-          "type": "worker"
+          "name": "computeCheckWorkers"
         },
         {
           "workflow": "computeAlwaysCheck",
           "resource": "machines",
-          "provider": "compute",
-          "name": "computeCheckWorkers",
-          "type": "worker"
+          "name": "computeCheckWorkers"
         },
         {
           "workflow": "computeMountCheck",
           "resource": "machines",
-          "provider": "compute",
-          "name": "computeCheckWorkers",
-          "type": "worker"
+          "name": "computeCheckWorkers"
         },
         {
           "workflow": "computeMirrorCheck",
           "resource": "machines",
-          "provider": "compute",
-          "name": "computeCheckWorkers",
-          "type": "worker"
+          "name": "computeCheckWorkers"
         }
       ],
       "namedResources": [
         {
-          "provider": "compute",
           "name": "computeCheckWorkers",
-          "type": "worker",
-          "connection": "computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3",
-          "instance": "jive-compute-test"
+          "provider": "compute",
+          "resourceType": "worker",
+          "id": "jive-compute-test",
+          "connector": "digitalocean.jd77bzafvry012w90k8majqqed8ke9j3"
         },
         {
-          "provider": "compute",
           "name": "renovateWorkers",
-          "type": "worker",
-          "connection": "computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3",
-          "instance": "renovate"
+          "provider": "compute",
+          "resourceType": "worker",
+          "id": "renovate",
+          "connector": "digitalocean.jd77bzafvry012w90k8majqqed8ke9j3"
         }
       ]
     }

@@ -182,7 +182,7 @@ test("normal requests still launch without storage after a lost proof submission
     [workflow, "machines"],
     ["computeMirrorCheck", "machines"],
   ]);
-  expect(manifest.jive.organization.namedResources.some((entry) => String(entry.type) === "filesystem")).toBe(false);
+  expect(manifest.jive.organization.namedResources.some((entry) => String(entry.resourceType) === "filesystem")).toBe(false);
   await t.mutation(component.workflows.register, registration);
   const receipt = await t.mutation(begin, plan);
   expect(await t.mutation(begin, plan)).toBe(receipt);

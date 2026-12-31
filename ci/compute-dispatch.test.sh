@@ -202,7 +202,8 @@ cat > "$readback/node_modules/.bin/convex" <<'STUB'
 #!/usr/bin/env bash
 scenario=$(cat "$HOME/scenario")
 reads=$(cat "$HOME/reads")
-connection=$(jq -r '.jive.organization.namedResources[] | select(.name == "computeCheckWorkers") | .connection' package.json)
+connection=$(jq -r '.jive.organization.namedResources[] | select(.name == "computeCheckWorkers") |
+  "computeDigitalOcean:" + (.connector | ltrimstr("digitalocean."))' package.json)
 case "$*" in
   'data resourceBindings --limit 1000 --format jsonArray')
     jq -cn --arg c "$connection" '[{workflow:"computeCheck"},{workflow:"computeMountCheck"}] |

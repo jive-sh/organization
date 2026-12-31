@@ -191,11 +191,14 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     ]) {
       await expect(newClient().action(makeFunctionReference<"action">(path), {})).rejects.toThrow("Could not find public function");
     }
-    // Compute answers a caller with an unknown session only that it may not.
+    // Workers run through connectors:on, which answers a caller with an unknown session only that it may not.
     expect(
-      await newClient().action(makeFunctionReference<"action">("compute:get"), {
+      await newClient().action(makeFunctionReference<"action">("connectors:on"), {
         sessionToken,
-        id: "decomp/build",
+        provider: "compute",
+        resource: "worker",
+        action: "get",
+        args: { id: "decomp/build" },
       }),
     ).toMatchObject({ status: "refused" });
     // A warm machine's two calls to its launcher are public, and answer a session that is no live launch's only that it may not.
@@ -205,9 +208,10 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       reason: "no live launch has this session",
     });
     expect(await newClient().query(makeFunctionReference<"query">("computeLauncher:waiting"), machineCall)).toEqual({ status: "stop" });
-    for (const method of ["createFilesystem", "removeFilesystem", "createVolume", "removeVolume"]) {
-      const args = method.startsWith("create") ? { spec: {} } : { id: "jive-compute-test/fixture" };
-      expect(await newClient().action(makeFunctionReference<"action">("compute:" + method), { ...args, sessionToken })).toMatchObject({ status: "refused" });
+    // Compute keeps only an owner's allow: workers and filesystems have no functions of their own (jive-abstract-organization 0.98.0).
+    for (const method of ["run", "get", "remove", "createFilesystem", "removeFilesystem", "createVolume", "removeVolume"]) {
+      const removed = newClient().action(makeFunctionReference<"action">("compute:" + method), { sessionToken });
+      await expect(removed).rejects.toThrow("Could not find public function");
     }
     // The CI gate's functions are public, and answer a caller with an unknown session only that it may not.
     expect(await newClient().query(makeFunctionReference<"query">("connectors:caller"), { sessionToken })).toMatchObject({ status: "refused" });
