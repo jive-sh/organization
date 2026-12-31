@@ -20,7 +20,7 @@ if (Result.isFailure(resolved)) throw new Error(resolved.failure);
 console.log(JSON.stringify(resolved.success.map((one) => Schema.encodeSync(BoundResource)(one))));
 `;
 
-test("the manifest binds the machines of the four compute checks to the test pool, and nothing else", async () => {
+test("the manifest binds the compute check's machines to the test pool, and nothing else", async () => {
   const run = Bun.spawn(["bun", "-e", RESOLVE], {
     cwd: ROOT,
     env: {
@@ -35,14 +35,14 @@ test("the manifest binds the machines of the four compute checks to the test poo
   const [stdout, stderr, exitCode] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
   // Its error output shows only when it fails.
   expect({ exitCode, stderr: exitCode === 0 ? "" : stderr }).toEqual({ exitCode: 0, stderr: "" });
-  expect(Schema.decodeUnknownSync(Schema.fromJsonString(SentBindings))(stdout.trim())).toEqual(
-    ["computeCheck", "computeAlwaysCheck", "computeMountCheck", "computeMirrorCheck"].map((workflow) => ({
-      workflow,
+  expect(Schema.decodeUnknownSync(Schema.fromJsonString(SentBindings))(stdout.trim())).toEqual([
+    {
+      workflow: "computeCheck",
       resource: "machines",
       provider: "compute",
       type: "worker",
       connection: "computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3",
       instance: "jive-compute-test",
-    })),
-  );
+    },
+  ]);
 });

@@ -1,9 +1,7 @@
 import { internalMutationGeneric, type GenericDataModel, type MutationBuilder } from "convex/server";
 import { v } from "convex/values";
-import { computeScope } from "./computeScope";
 import { Option } from "effect";
 import { WORKER_ACCESS_DEFAULTS, authorizeWorkerSession, teamAuth, workerFunctions, type WorkerAccessInput } from "jive-abstract-organization/app/index.js";
-import { workflowNames as computeWorkflows } from "jive-agentic-workflow-compute-check/workflow-names";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
 import { comments } from "./comments";
 import { organization, workerModelResources } from "./installed";
@@ -23,8 +21,8 @@ const refinement = platformOf("skillRefinement");
 export const access: WorkerAccessInput = {
   ...WORKER_ACCESS_DEFAULTS,
   maybeAuthorizeSession: Option.some(authorizeWorkerSession(teamAuth(organizationDefinition.policy))),
-  maybeWorkerWorkflows: Option.some({ work: ["skillRefinement", "dependencyUpdates", ...computeWorkflows], intake: ["skillRefinement"] }),
-  maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
+  maybeWorkerWorkflows: Option.some({ work: ["skillRefinement", "dependencyUpdates", "computeCheck"], intake: ["skillRefinement"] }),
+  maybeWorkerScopedPool: Option.some("jive-compute-test"),
   organization,
   module: "workers",
   workerModelResources,
@@ -38,7 +36,7 @@ export const access: WorkerAccessInput = {
   }),
   workflows: {
     take: internalReference<"mutation">("workflows:take"),
-    complete: internalReference<"mutation">("computeProof:complete"),
+    complete: internalReference<"mutation">("workflows:complete"),
     fail: internalReference<"mutation">("workflows:fail"),
     heartbeat: internalReference<"mutation">("workflows:heartbeat"),
     findTasks: internalReference<"query">("workflows:findTasks"),
@@ -46,7 +44,7 @@ export const access: WorkerAccessInput = {
     createTask: internalReference<"mutation">("workflows:createTask"),
     workflow: internalReference<"query">("workflows:workflow"),
     task: internalReference<"query">("workflows:task"),
-    maybeCallResource: Option.some(internalReference<"action">("computeProof:callResource")),
+    maybeCallResource: Option.some(internalReference<"action">("workflows:callResource")),
     maybeWithdrawTask: Option.some(internalReference<"mutation">("workers:withdrawTask")),
     maybeWaiting: Option.some(internalReference<"query">("workflows:waiting")),
     maybeReportModels: Option.some(internalReference<"mutation">("workflows:reportModels")),

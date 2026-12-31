@@ -21,8 +21,7 @@ import {
 import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
 import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
 import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
-import { computeAlwaysCheck, computeCheck, computeMirrorCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
-import { workflowNames as computeWorkflowNames } from "jive-agentic-workflow-compute-check/workflow-names";
+import { computeCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
@@ -39,7 +38,6 @@ import { gitHost } from "jive-resource-provider-git-host";
 import { observability } from "jive-resource-provider-observability";
 import { staticSiteHost } from "jive-resource-provider-static-site-host";
 import manifest from "../package.json";
-import { computeScope } from "./extensions/computeScope";
 export {
   repositoryDeployGrants,
   workflowResourceGrants,
@@ -47,6 +45,9 @@ export {
   type RepositoryDeployGrantSpec,
   type WorkflowResourceGrantSpec,
 } from "./extensions/resourceGrants";
+
+/** The one worker pool the compute connector, the launcher and the worker API are scoped to: the compute check's. */
+const workerScopedPool = "jive-compute-test";
 
 export const github = connector({
   ...CONNECTOR_SPEC_DEFAULTS,
@@ -86,7 +87,7 @@ export const computeDigitalOcean = connector({
   ...CONNECTOR_SPEC_DEFAULTS,
   mount: "computeDigitalOcean",
   identity: digitalOceanIdentity,
-  componentEnv: { WORKER_SCOPED_POOL: computeScope.workerScopedPool },
+  componentEnv: { WORKER_SCOPED_POOL: workerScopedPool },
 });
 
 export const maple = connector({
@@ -141,7 +142,7 @@ export const jiveEdgeDeployment = backendHostProvider.resource(
 
 export const computeCheckWorkers = computeProvider.resource(
   "worker",
-  { connector: computeDigitalOcean, id: "jive-compute-test" },
+  { connector: computeDigitalOcean, id: workerScopedPool },
   { ...RESOURCE_METADATA_DEFAULTS, maybeName: Option.some("computeCheckWorkers") },
 );
 
@@ -238,9 +239,6 @@ export const organizationDefinition = createOrganization({
   connectors: [github, packageRegistryNpm, backendHostConvex, taskBoardJira, cloudflare, computeDigitalOcean, maple],
   workflows: [
     computeCheck,
-    computeAlwaysCheck,
-    computeMountCheck,
-    computeMirrorCheck,
     withoutStyleJudge(commentAnswering.graph),
     {
       ...skillRefinement,
@@ -266,14 +264,14 @@ export const organizationDefinition = createOrganization({
   teams: [adminTeam, engineeringTeam, operatorsTeam],
   maybeWorkers: Option.some({
     ...ORGANIZATION_WORKERS_DEFAULTS,
-    workWorkflows: [skillRefinement.name, dependencyUpdates.name, ...computeWorkflowNames],
+    workWorkflows: [skillRefinement.name, dependencyUpdates.name, computeCheck.name],
     intakeWorkflows: [skillRefinement.name],
     workerModelResources: {
       [skillRefinement.name]: ["writer1", "writer2", "writer3", "writer4", "jev"],
       [dependencyUpdates.name]: ["migrator1", "migrator2"],
     },
     requirePackageVersionFor: [skillRefinement.name],
-    maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
+    maybeWorkerScopedPool: Option.some(workerScopedPool),
     maybeFeedback: Option.some({
       ...ORGANIZATION_FEEDBACK_DEFAULTS,
       workflow: skillRefinement.name,
@@ -284,7 +282,7 @@ export const organizationDefinition = createOrganization({
     ...ORGANIZATION_COMPUTE_DEFAULTS,
     mount: "computeDigitalOcean",
     system: "digitalocean",
-    maybeWorkerScopedPool: Option.some(computeScope.workerScopedPool),
+    maybeWorkerScopedPool: Option.some(workerScopedPool),
     launcher: true,
   }),
   maybeRepositoryAccounts: Option.some({
@@ -302,8 +300,7 @@ export const organizationDefinition = createOrganization({
   maybeExtensions: Option.some({
     ...ORGANIZATION_EXTENSIONS_DEFAULTS,
     directory: "src/extensions",
-    maybeExtraTablesModule: Option.some("./extraTables"),
-    overrideModules: ["installedWorkflows", "workflows", "workers", "computeLauncher", "dependencies", "teams"],
+    overrideModules: ["installedWorkflows", "workflows", "workers", "dependencies", "teams"],
   }),
 });
 

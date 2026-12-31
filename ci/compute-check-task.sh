@@ -16,8 +16,8 @@ idleMs=120000
 pauseMs=30000
 stopMarginMs=180000
 # An empty queue and pool make these tasks' launches the only ones, with no older machine left to blame.
-bash ci/compute-quiescence.sh --require-idle
-verifyProofAttachment
+bash ci/compute-quiescence.sh
+verifyAttachment
 requested=$(now)
 
 # A launch names no task. The pool was idle at the first request, so each computeCheck launch since then is this check's.
@@ -113,7 +113,7 @@ if ! signIn=$(convex --component computeDigitalOcean connection:forOrganization 
   signIn='"unreadable"'
 fi
 # The pool must be idle again: no queued or running task, no live launch and no machine left to remove.
-if pool=$(bash ci/compute-quiescence.sh --require-idle); then poolIdle=true; else poolIdle=false; fi
+if pool=$(bash ci/compute-quiescence.sh); then poolIdle=true; else poolIdle=false; fi
 pool=$(jq -cs 'map(objects) | first // null' <<<"$pool" 2>/dev/null) || pool=null
 
 summary=$(jq -cn --argjson first "$first" --argjson second "$second" --argjson launches "$launches" --argjson removals "$removals" \

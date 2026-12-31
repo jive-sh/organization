@@ -1,25 +1,18 @@
 #!/usr/bin/env bash
-# The legacy rollout snapshot covers the test pool. Proof cleanup looks only at its own workflow holder.
+# What the test pool holds: computeCheck's queue, the pool's live launches and the machines the connector has yet to
+# remove. Prints them, and succeeds only when all three are empty.
 source ci/compute-ci.sh
 source ci/compute-team.sh
-[[ $# -le 1 ]] || exit 1
-case ${1:-} in
-  ""|--require-idle) workflow=computeCheck; proof=false ;;
-  --proof-idle|--proof-stopped) workflow=computeMountCheck; proof=true ;;
-  *) exit 1 ;;
-esac
-counts=$(convex workflows:counts "$(jq -cn --arg workflow "$workflow" '{workflow:$workflow}')" |
+[[ $# -eq 0 ]] || exit 1
+counts=$(convex workflows:counts '{"workflow":"computeCheck"}' |
   jq -ce '{queued: ([.lines[].tasks] | add // 0), running: ([.steps[].tasks] | add // 0)}')
-launches=$(convex computeProof:activeWorkers "{\"proofOnly\":$proof}" |
-  jq -cse 'select(length == 1 and (.[0] | type == "array")) | .[0]')
-verifyProofAttachment
+launches=$(convex computeLauncher:launched '{"active":true}' |
+  jq -cse --arg pool "$pool" 'select(length == 1 and (.[0] | type == "array")) | .[0] |
+    [.[] | select(.worker | startswith($pool + "/")) | {worker, workflow, state, deadline}]')
+verifyAttachment
 pending=$(convex --component computeDigitalOcean records:inPool '{"organization":"jive-sh","pool":"jive-compute-test"}' |
-  jq -cse --argjson proof "$proof" '
-    select(length == 1 and (.[0] | type == "array")) | .[0] |
-    [.[] | select((($proof | not) or .caller.holder == "workflow:computeMountCheck") and
-      (.machineRemovedAt == null or .endedAt == null)) | {worker,state}]')
-jq -en --argjson counts "$counts" --argjson launches "$launches" --argjson pending "$pending" --arg mode "${1:-}" '
+  jq -cse 'select(length == 1 and (.[0] | type == "array")) | .[0] |
+    [.[] | select(.machineRemovedAt == null or .endedAt == null) | {worker,state}]')
+jq -en --argjson counts "$counts" --argjson launches "$launches" --argjson pending "$pending" '
   {counts:$counts, launches:$launches, pendingRemoval:$pending},
-  ($mode == "" or
-    (($mode == "--proof-stopped" or ($counts.queued == 0 and $counts.running == 0)) and
-      ($launches | length) == 0 and ($pending | length) == 0))'
+  ($counts.queued == 0 and $counts.running == 0 and ($launches | length) == 0 and ($pending | length) == 0)'

@@ -10,7 +10,6 @@ import { FetchHttpClient } from "effect/http";
 import { managedWorkerServices, managedWorkerTurn } from "jive-agentic-workflow-skill-refinement";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import { metricBatchItem, type MetricBatchItem } from "jive-resource-provider-observability";
-import * as computeProof from "../dist/convex/computeProof";
 import * as connectors from "../dist/convex/connectors";
 import http from "../dist/convex/http";
 import { workflowNames } from "../dist/convex/installed";
@@ -97,7 +96,6 @@ async function organizationFrom562(
   const t = convexTest(schema, {
     ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
-    "./app/computeProof.ts": async () => computeProof,
     "./app/connectors.ts": async () => connectors,
     "./app/http.ts": async () => ({ default: http }),
     "./app/workers.ts": async () => workers,

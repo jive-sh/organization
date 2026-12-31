@@ -8,7 +8,7 @@ mkdir -p "$work/bin"
 cat > "$work/bin/jive-organization" <<'STUB'
 #!/usr/bin/env bash
 [[ "$*" == "cicd deploy" ]] || exit 91
-[[ -z ${COMPUTE_CHECK_ACCOUNT+x}${COMPUTE_CHECK_REGION+x}${COMPUTE_CHECK_APPROVED+x}${COMPUTE_CHECK_TEMPORARY+x}${COMPUTE_PROOF_MODE+x} ]] || exit 93
+[[ -z ${COMPUTE_CHECK_ACCOUNT+x}${COMPUTE_CHECK_APPROVED+x} ]] || exit 93
 echo normal-deploy
 STUB
 cat > "$work/bin/bun" <<'STUB'
@@ -29,7 +29,7 @@ chmod +x "$work/bin/"{bun,jive-organization}
 export PATH="$work/bin:$PATH"
 export GITHUB_EVENT_PATH="$work/event.json"
 export COMPUTE_FIXTURE_AUTH_ATTEMPT="$work/auth-attempted"
-export COMPUTE_CHECK_ACCOUNT=stale COMPUTE_CHECK_REGION=stale COMPUTE_CHECK_APPROVED=stale COMPUTE_CHECK_TEMPORARY=stale COMPUTE_PROOF_MODE=stale
+export COMPUTE_CHECK_ACCOUNT=stale COMPUTE_CHECK_APPROVED=stale
 
 [[ $(GITHUB_EVENT_NAME=push bash "$router") == normal-deploy ]]
 echo '{"inputs":{"compute_mode":"normal","package":"","version":"","expected_head":""}}' > "$GITHUB_EVENT_PATH"
@@ -64,15 +64,13 @@ stopped() {
 stopped '{"inputs":{"compute_mode":"unexpected"}}'
 stopped '{"inputs":{"compute_mode":"normal","compute_approval":"jive-compute-test"}}'
 stopped '{"inputs":{"compute_mode":"readback","compute_head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","compute_approval":"jive-compute-test"}}'
-stopped '{"inputs":{"compute_mode":"drain","compute_head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","compute_approval":"jive-compute-test","package":"jive-connector-digitalocean","version":"0.3.0"}}'
-stopped '{"inputs":{"compute_mode":"proof-temporary","compute_head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","compute_approval":"wrong-pool"}}'
+stopped '{"inputs":{"compute_mode":"check","compute_head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","compute_approval":"wrong-pool"}}'
 stopped '{"inputs":{"compute_mode":"normal\n"}}'
-stopped '{"inputs":{"compute_mode":"normal","compute_price":"standard-50gib-max-750-cents"}}'
-paid='{"inputs":{"compute_mode":"proof-temporary","compute_head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","compute_approval":"jive-compute-test"}}'
-for changed in '.compute_mode="proof-unknown"' '.compute_price="standard-50gib-max-751-cents"' \
-  '.compute_team="sibling"' '.compute_region="nyc2"' '.compute_inventory="{}"' '.compute_cleanup_run="1"' \
+stopped '{"inputs":{"compute_mode":"normal","compute_extra":"1"}}'
+check='{"inputs":{"compute_mode":"check","compute_head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","compute_approval":"jive-compute-test"}}'
+for changed in '.compute_mode="warm"' '.compute_mode="unknown"' '.compute_extra="1"' \
   '.compute_head="$(exit 0)"' '.compute_approval=["jive-compute-test"]'; do
-  stopped "$(jq -c ".inputs |= ($changed)" <<<"$paid")"
+  stopped "$(jq -c ".inputs |= ($changed)" <<<"$check")"
 done
 
 # Use the actual policy and installed package metadata. The login stub always fails before provisioning.
@@ -94,39 +92,31 @@ done
   mkdir -p "$work/repo/node_modules/jive-resource-provider-compute/node_modules/jive-abstract-resource-provider"
   cp "$provider/package.json" "$work/repo/node_modules/jive-resource-provider-compute/node_modules/jive-abstract-resource-provider/"
   cd "$work/repo"
-  stopped "$paid"
-  stopped "$(jq -c '.inputs.compute_mode="proof-reserved"' <<<"$paid")"
-  readback=$(jq -c '.inputs.compute_mode="readback"' <<<"$paid")
-  check=$(jq -c '.inputs.compute_mode="check"' <<<"$paid")
-  warm=$(jq -c '.inputs.compute_mode="warm"' <<<"$paid")
+  readback=$(jq -c '.inputs.compute_mode="readback"' <<<"$check")
   stopped "$readback" expect-stub
   stopped "$check" expect-stub
-  stopped "$warm" expect-stub
   # Every part of the trusted job's identity stops a check before sign-in.
   for changed in GITHUB_ACTIONS=false GITHUB_REPOSITORY=jive-sh/other GITHUB_REPOSITORY_ID=1 \
     GITHUB_WORKFLOW_REF=jive-sh/organization/.github/workflows/other.yml@refs/heads/main GITHUB_REF=refs/heads/other \
     GITHUB_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb GITHUB_RUN_ID=latest GITHUB_RUN_ATTEMPT=2 RUNNER_ENVIRONMENT=self-hosted \
     JIVE_DEPLOY_ENVIRONMENT=Preview ACTIONS_ID_TOKEN_REQUEST_URL=https://example.com/mock ACTIONS_ID_TOKEN_REQUEST_TOKEN=; do
     stopped "$check" - "$changed"
-    stopped "$warm" - "$changed"
   done
   for changed in '.provider="Gitlab"' '.repository.name="other"' '.sourceBranch="other"' \
     '.sourceCommitSha="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' '.event.type="PULL_REQUEST"'; do
     stopped "$check" - JIVE_PIPELINE_CONTEXT="$(jq -c "$changed" <<<"$context")"
-    stopped "$warm" - JIVE_PIPELINE_CONTEXT="$(jq -c "$changed" <<<"$context")"
   done
   # So does every input but the reviewed head and the test pool.
   for changed in '.compute_head="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' 'del(.compute_head)' '.compute_approval="wrong-pool"' \
     'del(.compute_approval)' '.expected_head="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' '.package="jive-connector-digitalocean"' \
     '.version="0.5.0"' '.compute_task="extra"'; do
     stopped "$(jq -c ".inputs |= ($changed)" <<<"$check")"
-    stopped "$(jq -c ".inputs |= ($changed)" <<<"$warm")"
   done
   # An installed package of another version, under another name or not there at all stops it, whichever of them it is.
   installed=0
   while read -r manifest; do
     cp "$manifest" "$work/installed.json"
-    for dispatched in "$readback" "$check" "$warm"; do
+    for dispatched in "$readback" "$check"; do
       for changed in '.version="0.0.1"' '.name="another"'; do
         jq "$changed" "$work/installed.json" > "$manifest"
         stopped "$dispatched"
@@ -147,7 +137,6 @@ done
     jq "$changed" "$work/package.json" > package.json
     stopped "$readback"
     stopped "$check"
-    stopped "$warm"
   done
   if jq -e '(.overrides | type) == "object" and (.overrides | has("jive-abstract-connector"))' "$work/package.json" >/dev/null; then
     for changed in '.overrides["jive-abstract-connector"]="0.0.1"' '.overrides["jive-abstract-connector"] |= "^" + .' \
@@ -155,7 +144,6 @@ done
       jq "$changed" "$work/package.json" > package.json
       stopped "$readback"
       stopped "$check"
-      stopped "$warm"
     done
   fi
   cp "$work/package.json" package.json
@@ -167,12 +155,12 @@ done
   stopped "$check" expect-stub COMPUTE_FIXTURE_KEY="$key"
   [[ $routerOutput == "::add-mask::prod:fiery-rat-314|fixture%25secret" && ! -s $work/summary ]]
 )
-# A push deploys before reading any input, so it never requests a computeCheck task or begins a computeAlwaysCheck lease.
-for mode in check warm; do
+# A push deploys before reading any input, so it never reads back or requests a computeCheck task.
+for mode in readback check; do
   jq -cn --arg mode "$mode" '{inputs:{compute_mode:$mode,compute_head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",compute_approval:"jive-compute-test"}}' > "$GITHUB_EVENT_PATH"
   [[ $(GITHUB_EVENT_NAME=push bash "$router") == normal-deploy && ! -e $COMPUTE_FIXTURE_AUTH_ATTEMPT ]]
 done
-grep -Eq '^ +options: \[normal, readback, check, warm\]$' .github/workflows/pipeline.yml
+grep -Eq '^ +options: \[normal, readback, check\]$' .github/workflows/pipeline.yml
 
 # The selected row supplies the raw ID. A sibling on this team blocks even when expired.
 account() { jq -ser --arg id installed -f ci/compute-account.jq; }
@@ -203,7 +191,9 @@ done
 
 # The readback, against a Convex CLI stand-in whose wake job is replaced as it reads. Its scenario says what the job the
 # scheduler row names is at each read: "replaced" succeeded at the first read and is pending at the next, as a wake that
-# ran between the reads leaves it; "succeeded" stays succeeded; "failed" and "absent" are no race.
+# ran between the reads leaves it; "succeeded" stays succeeded; "failed" and "absent" are no race. "inactive" is a
+# deploy that left compute starts off, "otherPool" a preparation for another pool and "unbound" a computeCheck with no
+# binding to the pool.
 readback=$work/readback
 mkdir -p "$readback/node_modules/.bin" "$readback/home"
 cp -R ci package.json "$readback/"
@@ -215,32 +205,29 @@ connection=$(jq -r '.jive.organization.namedResources[] | select(.name == "compu
   "computeDigitalOcean:" + (.connector | ltrimstr("digitalocean."))' package.json)
 case "$*" in
   'data resourceBindings --limit 1000 --format jsonArray')
-    jq -cn --arg c "$connection" '[{workflow:"computeCheck"},{workflow:"computeMountCheck"}] |
-      map(. + {resource:"machines",connection:$c,instance:"jive-compute-test",provider:"compute",type:"worker"})' ;;
+    [[ $scenario == unbound ]] && connection=computeDigitalOcean:other
+    jq -cn --arg c "$connection" '[{workflow:"computeCheck",resource:"machines",connection:$c,instance:"jive-compute-test",provider:"compute",type:"worker"}]' ;;
   'run workflows:workflow {"workflow":"computeCheck"}') echo '{"graph":{"resources":{"machines":{"provider":"compute","type":"worker","permissions":["run"]}}}}' ;;
-  'run workflows:workflow {"workflow":"computeMountCheck"}')
-    echo '{"graph":{"resources":{"machines":{"provider":"compute","type":"worker","permissions":["run"]},"inputs":{"provider":"compute","type":"filesystem","permissions":["mount"]}}}}' ;;
-  'run computeLauncher:releaseReadback {}')
+  'data computePreparation --limit 1000 --format jsonArray')
     echo $((reads + 1)) > "$HOME/reads"
-    echo '{"active":true,"scheduled":false,"preparations":1,"legacyBindings":0,"filesystemBindings":0,"workerBindings":1}' ;;
+    active=true pool=jive-compute-test
+    [[ $scenario == inactive ]] && active=false
+    [[ $scenario == otherPool ]] && pool=renovate
+    jq -cn --argjson active "$active" --arg pool "$pool" '[{organization:"jive-sh",mount:"computeDigitalOcean",active:$active,workerScopedPool:$pool}]' ;;
   'data computeSchedules --limit 1000 --format jsonArray')
     job=job-$reads
     [[ $scenario == absent ]] && job=job-gone
     jq -cn --arg job "$job" '[{module:"computeLauncher",job:$job,generation:"current"}]' ;;
   'data _scheduled_functions --limit 100 --format jsonArray')
-    kind=success
-    [[ $scenario == replaced && $reads -ge 2 ]] && kind=pending
+    kind=pending
+    [[ $scenario == succeeded || ($scenario == replaced && $reads -lt 2) ]] && kind=success
     [[ $scenario == failed ]] && kind=failed
     jq -cn --arg job "job-$reads" --arg kind "$kind" '[{_id:$job,name:"computeLauncher:wake",args:[{generation:"current"}],state:{kind:$kind}}]' ;;
-  'run --component computeDigitalOcean connection:forOrganization {"organization":"jive-sh"}')
-    jq -cn --arg c "${connection#*:}" '[{connection:$c,account:{id:"team-1"},expiresAt:1,
-      resources:[{provider:"compute",resourceType:"worker"},{provider:"compute",resourceType:"filesystem"}]}]' ;;
-  'data grants --component computeDigitalOcean --limit 1000 --format jsonArray') echo '[]' ;;
   *) exit 1 ;;
 esac
 STUB
 chmod +x "$readback/node_modules/.bin/convex"
-# Runs the readback in `$1`'s scenario and answers how many times it read the launcher's readback.
+# Runs the readback in `$1`'s scenario. `readsOf` answers how many times it read the preparation.
 readbackRun() {
   printf '%s\n' "$1" > "$readback/home/scenario"
   echo 0 > "$readback/home/reads"
@@ -255,7 +242,7 @@ readsOf() { cat "$readback/home/reads"; }
 # A wake that replaced its job between the reads: the readback reads again and passes, reporting the job now scheduled.
 readbackRun replaced
 [[ $(readsOf) == 2 ]]
-head -n 1 "$readback/home/output" | jq -e '.application.scheduled and .application.schedulerReadback.state == "pending"' >/dev/null
+head -n 1 "$readback/home/output" | jq -e '.application.active and .application.scheduled and .application.schedulerReadback.state == "pending"' >/dev/null
 # A job that stays succeeded is read 3 more times, and then the readback fails, naming it.
 if readbackRun succeeded; then exit 1; fi
 [[ $(readsOf) == 4 ]]
@@ -265,6 +252,15 @@ for scenario in failed absent; do
   if readbackRun "$scenario"; then exit 1; fi
   [[ $(readsOf) == 1 ]]
 done
+# Compute starts left off, or prepared for another pool, fail with the wake scheduled, naming it.
+for scenario in inactive otherPool; do
+  if readbackRun "$scenario"; then exit 1; fi
+  [[ $(readsOf) == 1 ]]
+  head -n 1 "$readback/home/output" | jq -e '(.application.active | not) and .application.scheduled' >/dev/null
+done
+# A computeCheck bound anywhere but the pool fails before anything else is read.
+if readbackRun unbound; then exit 1; fi
+[[ $(readsOf) == 0 ]]
 
 # The computeCheck tasks, against a Convex CLI stand-in that plays its scenario out on a clock of its own: `sleep` moves
 # the clock and `date` reads it. It answers each call from the scenario as it stands at that moment and fails any other.
@@ -353,7 +349,7 @@ case "$*" in
     [[ $scenario == busy ]] && queued=1
     [[ $scenario == busyAfter ]] && queued=$(jq '.requests | length / 2 | floor' <<<"$state")
     jq -cn --argjson queued "$queued" '{lines:[{line:"toOnMachine",tasks:$queued}],steps:[{step:"onMachine",tasks:0}]}' ;;
-  'run computeProof:activeWorkers {"proofOnly":false}') jq -c '[.launches[] | select(.state != "ended") | {worker}]' <<<"$world" ;;
+  'run computeLauncher:launched {"active":true}') jq -c '[.launches[] | select(.state != "ended")]' <<<"$world" ;;
   'run --component computeDigitalOcean records:inPool {"organization":"jive-sh","pool":"jive-compute-test"}')
     jq -c '[.records[] | select(.machineRemovedAt == null or .endedAt == null)]' <<<"$world" ;;
   'run --component computeDigitalOcean connection:forOrganization {"organization":"jive-sh"}')

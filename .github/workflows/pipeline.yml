@@ -2,7 +2,7 @@ name: CI/CD Pipeline
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}${{ (inputs.package != '' || inputs.version != '' || inputs.expected_head != '') && format('-prepare-{0}', github.run_id) || '' }}
-  # A later main push must also wait for proof cleanup. Keep the normal main concurrency group.
+  # A later main push must also wait for a running compute check to remove its machine. Keep the normal main concurrency group.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 on:
@@ -17,10 +17,10 @@ on:
       expected_head:
         type: string
       compute_mode:
-        description: Deploy the organization, read back the deployed compute binding, also prove a warm computeCheck machine with two tasks (check), or a machine kept by always that renews its session, about 30 minutes (warm).
+        description: Deploy the organization, read back that compute starts are on and the deployed computeCheck binding (readback), or also prove a warm computeCheck machine with two tasks (check).
         type: choice
         default: normal
-        options: [normal, readback, check, warm]
+        options: [normal, readback, check]
       compute_head:
         description: Reviewed full main SHA for verification (keep expected_head empty)
         type: string

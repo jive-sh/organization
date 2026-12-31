@@ -189,12 +189,12 @@ describe("a deploy's registration of every installed workflow", () => {
     await registeredFromThisDeploy(f.t, [workflow]);
   });
 
-  test("registers all nine once the begun task has ended, keeping the one that waits at its entry", async () => {
+  test("registers all six once the begun task has ended, keeping the one that waits at its entry", async () => {
     const f = await organization();
     await f.t.mutation(refinement.worker.complete, { workflow, run: f.run, endState: "notUsable" });
     const maybeWaiting = await f.waiting();
     await f.t.action(registerAll, {});
-    expect(installed).toHaveLength(9);
+    expect(installed).toHaveLength(6);
     await registeredFromThisDeploy(f.t, []);
     expect(await packageOf(f.t, workflow)).toEqual(Option.some(source));
     expect(await f.waiting()).toEqual(maybeWaiting);

@@ -318,30 +318,14 @@ describe("POST /connectors/github/webhook ingress & workflows:deliverResourceEve
       workflow: "dependencyUpdates",
       hooks: { startSubWorkflowTasks: "start", subWorkflowTaskEnded: "end", timerTurnDue: "timer" },
     });
-    const bindResource = makeFunctionReference<"mutation">("workflows:bindResource");
-    await t.mutation(bindResource, {
+    await t.mutation(makeFunctionReference<"mutation">("workflows:bindResources"), {
       workflow: "dependencyUpdates",
-      resource: "repository",
-      connection: `github:${ghConn}`,
-      instance: "jive-sh/organization",
-    });
-    await t.mutation(bindResource, {
-      workflow: "dependencyUpdates",
-      resource: "pullRequests",
-      connection: `github:${ghConn}`,
-      instance: "jive-sh/organization",
-    });
-    await t.mutation(bindResource, {
-      workflow: "dependencyUpdates",
-      resource: "packageRegistry",
-      connection: `packageRegistryNpm:${npmConn}`,
-      instance: "jive-sh-organization",
-    });
-    await t.mutation(bindResource, {
-      workflow: "dependencyUpdates",
-      resource: "machines",
-      connection: `computeDigitalOcean:${doConn}`,
-      instance: "jive-compute-test",
+      bindings: [
+        { resource: "repository", connection: `github:${ghConn}`, instance: "jive-sh/organization" },
+        { resource: "pullRequests", connection: `github:${ghConn}`, instance: "jive-sh/organization" },
+        { resource: "packageRegistry", connection: `packageRegistryNpm:${npmConn}`, instance: "jive-sh-organization" },
+        { resource: "machines", connection: `computeDigitalOcean:${doConn}`, instance: "jive-compute-test" },
+      ],
     });
 
     const webhookPath = connectorEventsHttpPath("github");

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Shared only by the two manually dispatched fixtures. Never echo credentials or whole worker responses.
+# Shared by the two manually dispatched checks, the readback and the compute check. Never echo credentials or whole
+# worker responses.
 set +x
 set -euo pipefail
 pool=jive-compute-test
-# Resolve only the three reviewed references to a single named pool. Never choose by account order.
+# Resolve only the one reviewed reference to a single named pool. Never choose by account order.
 connection=$(jq -er --arg pool "$pool" '
   .jive.organization | select(.name == "jive-sh") |
-  [.resources[] | select(.resource == "machines" and (.workflow == "computeCheck" or .workflow == "computeAlwaysCheck" or .workflow == "computeMountCheck"))] as $refs |
-  select(($refs | map(.workflow) | sort) == ["computeAlwaysCheck","computeCheck","computeMountCheck"] and
+  [.resources[] | select(.resource == "machines")] as $refs |
+  select(($refs | map(.workflow)) == ["computeCheck"] and
     all($refs[]; .name == "computeCheckWorkers" and (keys | sort) == ["name","resource","workflow"])) |
   [.namedResources[] | select(.name == "computeCheckWorkers")] | select(length == 1) | .[0] |
   select(.provider == "compute" and .resourceType == "worker" and .id == $pool) | .connector |
@@ -19,14 +20,5 @@ connection=$(jq -er --arg pool "$pool" '
    ${COMPUTE_CHECK_APPROVED:-} == "$pool" && ${CONVEX_DEPLOY_KEY:-} == prod:fiery-rat-314\|* &&
    ${ACTIONS_ID_TOKEN_REQUEST_URL:-} == https://*.actions.githubusercontent.com/* &&
    -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] || exit 1
-holder=repository:$GITHUB_REPOSITORY_ID
 source ci/compute-convex.sh
 convex() { convexCli run "$@"; }
-
-post() {
-  local jwt
-  jwt=$(curl -fsS --max-time 15 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-    "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=jive-organization%3Ajive-sh" | jq -er '.value | select(type == "string" and length > 0)') || return 1
-  curl -fsS --max-time 60 -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' \
-    --data "$2" "https://fiery-rat-314.convex.site/ci/$1"
-}

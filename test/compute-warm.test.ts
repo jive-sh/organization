@@ -4,7 +4,7 @@ import { Option } from "effect";
 import { computeCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { platformOf } from "../dist/convex/platform";
 import { adminSession } from "./sessions";
-import { claim, leaseMs, machine, pool, registration, take, unbound, withComputeSessions } from "./compute-fixture";
+import { claim, fixture, leaseMs, machine, pool, registration, take, withComputeSessions } from "./compute-fixture";
 
 /**
  * The file store check keeps its machine warm, so the launcher starts it with no fixed lifetime and the machine calls the
@@ -24,7 +24,7 @@ const steps = [{ workflow: "computeCheck", step: "onMachine" }];
 
 /** The file store check's machine, started by the launcher for one waiting task, with the session the connector gave it. */
 async function startWarmMachine() {
-  const t = await unbound();
+  const t = await fixture();
   await t.mutation(platformOf("computeCheck").workflows.register, { ...registration, graph: computeCheck.graph });
   const task = await t.mutation(createTask, { workflow: "computeCheck", event: "request", fields: {} });
   await t.mutation(claim, { workflow: "computeCheck" });

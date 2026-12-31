@@ -13,14 +13,8 @@ or the organization runs it (self-hosted), as the organization chose when it was
   - hourly AI Collab Contents maintenance. The native timer in `commandDocMaintenanceHourly` dispatches a
     `commandDocMaintenance` task for each configured project tab. The Contents step requires a worker with
     the document-scoped `ContentsDocs` connection.
-  - `computeCheck` and `computeMountCheck` from `jive-agentic-workflow-compute-check`. The first checks a
-    platform-started worker and the file store, and keeps its machine warm for 120 seconds after each task. The
-    second tests a read-only mount when explicitly bound.
-  - `computeMirrorCheck` from the same package (0.10.0), the proof that machines share a volume of git mirrors
-    ([jive-sh/workflow-platform#60](https://github.com/jive-sh/workflow-platform/issues/60)). Its machines run on the same
-    `jive-compute-test` pool. Its CPU budget is 0, so it starts no machine. Its `mirrors` volume and its `source`
-    repository are both unbound until the proof is approved: `source` is then bound to `jive-sh/workflow-platform`, and the
-    proof's own run creates, binds and removes the volume.
+  - `computeCheck` from `jive-agentic-workflow-compute-check`, which checks a platform-started worker and the file
+    store, and keeps its machine warm for 120 seconds after each task.
   - `commentAnswering` from
     `jive-agentic-workflow-comment-answering`, which answers the comments members leave on the elements of its
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
@@ -67,17 +61,16 @@ or the organization runs it (self-hosted), as the organization chose when it was
     (jive-abstract-organization 0.23.0). `installedWorkflows.ts` holds the
     definitions, which only the modules that run workflows import (`workflows.ts`, `workflowView.ts` and
     `computeLauncher.ts`). `workflows.ts` is the module jive-abstract-organization generates, with Skill refinement's
-    version hold as `registerOne` and `bindResource` kept, and makes the functions over them, refusing definitions that name other
+    version hold as `registerOne`, and makes the functions over them, refusing definitions that name other
     workflows than `installed.ts` does, with the hooks that hand a task to a sub-workflow (`startSubWorkflowTasks`,
     `subWorkflowTaskEnded`, `sweepSubWorkflowTasks`) and `emitStepTelemetry`, which emits workflow step wait and
     execution timing metrics fail-open to the organization's connected observability connector (`maple`) under the
     `workflows` namespace (`jive-abstract-organization` 0.76.0). Each deploy binds all of a workflow's manifest bindings
-    in one internal `bindResources` call (`jive-abstract-organization` 0.96.0, `@jive-sh/workflow-platform` 6.12.0);
-    `bindResource` stays for `computeProof.ts`, which binds the mount check's input alone. An owner's `bind` from the app
+    in one internal `bindResources` call (`jive-abstract-organization` 0.96.0, `@jive-sh/workflow-platform` 6.12.0).
+    An owner's `bind` from the app
     keeps a pinned resource's immutable id when it binds it again to what it is bound to, and refuses any other binding
     of a resource whose provider pins a permission it declares. So a new binding of
-    `skillRefinement.skills` or `dependencyUpdates.repository` goes in the manifest, which binds neither yet, and
-    `computeMirrorCheck.mirrors` is bound by its proof through the internal functions;
+    `skillRefinement.skills` or `dependencyUpdates.repository` goes in the manifest, which binds neither yet;
   - its seven connectors, each a dependency in `package.json`, mounted in `convex.config.ts`: `jive-connector-github` as
     `github`, `jive-connector-cloudflare` as `cloudflare`, `jive-connector-maple` as `maple`, and, under the names Jive's
     server used, `packageRegistryNpm`,
@@ -177,8 +170,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
 
 ## Compute check
 
-The release manifest binds `computeCheck.machines`, `computeAlwaysCheck.machines` and `computeMountCheck.machines` to
-the same named `computeCheckWorkers` pool, `jive-compute-test`, on the connector
+The release manifest binds `computeCheck.machines` to the named `computeCheckWorkers` pool, `jive-compute-test`, on the connector
 `digitalocean.jd77bzafvry012w90k8majqqed8ke9j3`, which the deploy binds as
 `computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`. Each binding names the pool (`{ workflow, resource, name }`), and
 the named resource gives its provider, type, id and connector (`jive-abstract-organization` 0.98.0). The workflow declares its command, internet
@@ -189,29 +181,38 @@ Deploying this manifest creates no storage.
 `computeCheck` keeps its machine warm (`keepWarm: { kind: "idle", seconds: 120 }`, `@jive-sh/workflow-platform`
 6.2.0): the machine waits 120 seconds after each task for the next one, then exits with code 0 and is removed. A warm
 machine has no fixed lifetime. It renews its session between tasks and watches for its next task through
-`computeLauncher:renew` and `computeLauncher:waiting`, which
-[`src/extensions/computeLauncher.ts`](src/extensions/computeLauncher.ts) exports as public functions. Both answer
-only about the launch whose current session the caller presents. `computeMountCheck` keeps no machine warm.
+`computeLauncher:renew` and `computeLauncher:waiting`, which the launcher jive-abstract-organization generates exports
+as public functions. Both answer only about the launch whose current session the caller presents.
 
-`computeAlwaysCheck` runs the same step on a machine that `keepWarm: { kind: "always" }` keeps, started even when no
-task is waiting. Its CPU budget is 0, so it starts no machine: its first registration takes that budget from its
-graph, and every later registration, as each deploy makes, keeps the budget it has. Only the `warm` dispatch
-([Check a machine kept by `always`](#check-a-machine-kept-by-always)) raises it to 1, for one lease that
-[`src/extensions/computeAlwaysCheck.ts`](src/extensions/computeAlwaysCheck.ts) ends by itself.
-
-Each workflow declares only `run` on its worker pool. Its holder can start, inspect and remove its own
+The workflow declares only `run` on its worker pool. Its holder can start, inspect and remove its own
 workers through `createBound`, `getBound` and `removeBound`. The installation supplies the pool ID,
 connection and caller. The platform never grants access to an individual machine or chooses another
 connection. The standalone launcher check has been removed. Use an ordinary `computeCheck` task.
 
-The separate `computeMountCheck` queue has its own holder. Its `inputs` filesystem remains unbound
-between proofs. A proof-only installation supplies the direct binding for that input on the same
-connection. The workflow declares only `mount` on it. The normal queue remains available during
-proof setup, execution, cleanup and recovery.
-
-The previous installation used the launcher only for `computeCheck`. `skillRefinement` uses managed
-workers. They submit and retract feedback at `/worker/feedback` and `/worker/feedback/retract`. `commandDocMaintenance`,
+`skillRefinement` uses managed workers. They submit and retract feedback at `/worker/feedback` and `/worker/feedback/retract`. `commandDocMaintenance`,
 `commandDocMaintenanceHourly` and `commentAnswering` have no machine declaration.
+
+`computeAlwaysCheck`, `computeMountCheck` and `computeMirrorCheck`, the same package's checks of a machine kept by
+`always`, a read-only mount and a shared volume of git mirrors, are no longer installed. Convex keeps their unmounted
+components' data. Their `machines` bindings to the pool, and the `run` grants those made, stay until the internal
+`workflows:unbindResource` removes them, and nothing starts a machine for them. The tables `computeMigrations`,
+`computeProofs` and `computeAlwaysLeases` are no longer in the schema: Convex keeps their rows and no longer validates
+them.
+
+### Read back compute after a deploy
+
+A deploy holds compute starts while it binds and registers, and switches them on with the recurring wake in one
+transaction at its end. A deploy that fails switches them back on, unless that fails too. After each deploy,
+`jive-abstract-organization` (0.105.0) reads back every connector mount and each workflow's registered package, but no
+compute state. Dispatch the pipeline as [Run the compute check](#run-the-compute-check) shows, with `compute_mode` set
+to `readback`, to check with the deployment's key, without deploying, that:
+
+- `computeCheck.machines` is bound to exactly the pool, and its registered graph declares only `run` on it;
+- the one `computePreparation` row is active for `jive-sh`, `computeDigitalOcean` and `jive-compute-test`;
+- the job the `computeSchedules` row names is `computeLauncher:wake` for the current generation, and pending or running.
+  A job that succeeded as the reads went on was replaced by the next wake, so the readback reads again, at most 3 times.
+
+It prints one JSON object with `active`, `scheduled` and the scheduler's state, and fails unless both hold.
 
 ### Run the compute check
 
@@ -227,7 +228,7 @@ gh workflow run pipeline.yml --repo jive-sh/organization --ref main \
 
 The run deploys nothing. A push never reaches this mode, because a push deploys before any input is read. The run
 makes every check `readback` makes, then runs `readback` itself, and stops if the readback fails. If the queue is
-empty and no `jive-compute-test` machine is live or awaiting removal (`ci/compute-quiescence.sh --require-idle`),
+empty and no `jive-compute-test` machine is live or awaiting removal (`ci/compute-quiescence.sh`),
 `ci/compute-check-task.sh` proves that the launcher starts a machine, keeps it warm and removes it:
 
 1. It calls `workflows:createTask` for `computeCheck` with `requestedBy` set to `<run id>-<attempt>`. The launcher
@@ -261,122 +262,6 @@ The run waits up to 30 minutes in all. Its last line is one JSON object:
 
 The run succeeds only when `outcome` is `checked`. After a launch that never reached a machine, the task stays
 queued, and the launcher retries it on each wake. It runs once the connection works again.
-
-### Check a machine kept by `always`
-
-Dispatch the pipeline the same way with `compute_mode` set to `warm`:
-
-```sh
-gh workflow run pipeline.yml --repo jive-sh/organization --ref main \
-  -f compute_mode=warm -f compute_head="$(gh api repos/jive-sh/organization/commits/main --jq .sha)" \
-  -f compute_approval=jive-compute-test
-```
-
-It makes every check and gate that `check` makes, deploys nothing, and a push never reaches it. Then
-`ci/compute-warm-task.sh` proves on one droplet that a machine kept by `always` starts with no task waiting, renews
-its session and still takes a task:
-
-1. With the pool idle and no `computeAlwaysCheck` task queued, it calls the internal `computeAlwaysCheck:begin`. In one
-   transaction this raises the workflow's CPU budget to 1 and schedules `computeAlwaysCheck:expire` 45 minutes later.
-   `begin` refuses while another lease is active, while any machine of the pool is starting or running, and while the
-   budget is anything but 0.
-2. The launcher starts a machine with no task waiting. The run waits until it is running, for up to 10 minutes.
-3. About 25 minutes after the machine started, it renews its session, which moves its launch's deadline. The run waits
-   for that, for up to 28 minutes after the start, and requests no task before it.
-4. It requests one task with `requestedBy` set to `<run id>-<attempt>`, which must end `checked` on the same machine,
-   with no other launch.
-5. It calls `computeAlwaysCheck:end` at once, which sets the budget back to 0. The launcher drains the machine and
-   removes it. The run waits until the connector confirms the droplet is gone, for up to 10 minutes, and checks that
-   the pool is idle again.
-
-A run takes about 30 minutes, and stops as soon as the renewal is seen, the task has run and the droplet is gone. It
-holds `main`'s pipeline queue for all of that time: pushes to `main` wait until it ends, and of several pushes in
-that time only the newest deploys afterwards. Start it when nothing is waiting to deploy.
-
-What ends the droplet when the run doesn't finish:
-
-- A failure at any point, an unexpected error included, ends the lease as `failed` at once and still waits for the
-  removal.
-- A cancelled job or a runner that dies leaves the lease to its `expire`: when GitHub cancels a job it signals only the
-  step's own process and then kills the rest, so the script can't end the lease itself. The organization's server runs
-  `expire` 45 minutes after `begin`, without the job or a deploy. It sets the budget to 0, and the launcher drains and
-  removes the machine within about 2 minutes, so the droplet runs for at most about 47 minutes.
-- An `expire` or `end` ends only its own lease, once. A later one changes nothing, the budget included.
-
-The last line is one JSON object:
-- `outcome`: `checked` when every check holds and the run didn't stop early, otherwise `failed`. `stoppedAt` names
-  where it stopped (`begin`, `start`, `renewal`, `task`, `end`, or `interrupted` for an unexpected error),
-  and `failed` lists the checks that did not hold.
-- `checks`: `startedWithNoTask`, `renewed`, `tookTaskAfterRenewal` (the task ran on the kept machine after its renewal),
-  `oneMachine`, `leaseEnded`, `removed` and `poolIdle`.
-- `seconds`: from `begin` until the launch, from the launch until the renewal, from the renewal until the task's
-  step started, on the machine for the step, from the lease's end until the droplet was removed, and in total.
-- `task`, `lease`, `launches`, `removals`, `pool` and `signIn`, as `check` reports them.
-
-An owner may raise `computeAlwaysCheck`'s CPU budget by hand on its workflow page. That keeps one 1-CPU, 1 GiB droplet
-running around the clock until they set the budget back to 0 on the same page. No lease ends it, and `begin` refuses
-to start while it is raised.
-
-### Upgrade without overlapping launchers
-
-1. Run the two package audits in GitHub CI with the same candidate packages. The organization audit includes
-   `test/compute-cutover.test.ts` and `ci/compute-proof.test.sh`. They use a synthetic queue, connector and
-   storage responses. Require the connector's foreign-pool controls and the combined candidate checks to pass.
-   The 0.2.0 filesystem releases lack the bound worker operations. Before deployment verify the signed
-   connector abstract 0.11.0, compute provider 0.3.0 and DigitalOcean 0.3.0 in that order, update the
-   pins and lockfiles, and repeat the combined checks with those packages.
-2. Dispatch `observe` on the verified legacy staging revision using its full commit SHA and
-   `jive-compute-test`. Wait for the queue to finish, then dispatch `normal` on that revision
-   to close `computeLauncher:recordStart` for the pool. Dispatch `drain` immediately before the
-   upgrade. The receipt must cover the workflow and manual-check launches and confirm worker
-   removal. Keep the existing attachment and grants through cleanup. To abort before migration,
-   revert the fence and deploy the legacy revision through the same workflow.
-3. Replace the staging revision directly, removing its fence and scripts in the same deployment.
-   Retain the connector mount and connection ID, launch history and worker records.
-   Drain workers that lack launch-bound sessions before the upgrade. For a new worker,
-   the organization checks the authenticated device, deadline, step, assignment and current bindings in the
-   take transaction, including direct API calls.
-4. After pushing the component, the deployer invokes the internal `computeLauncher:prepare` mutation.
-   For each attached connection it passes the stored owner to `connection.migrateFilesystems`, including
-   `account:<owner>` for a shared connection. Mixed grants stop the transaction. A replay migrates zero records.
-   The same transaction renames legacy bindings and holds starts. The deployer then provisions any declared
-   resources, binds them, registers workflows and calls prepare with `activate: true`. Activation and
-   scheduling the recurring wake commit together. Repeated activation retains a pending wake.
-   Keep releases serialized through the final revision’s `readback` dispatch. It checks the mounted pool and report URL,
-   activation, scheduled wake, aggregate migration receipts (including replays), remaining legacy grants,
-   selections and bindings. Retry incomplete preparation before activation.
-5. After migration, keep the legacy launcher out of service. Recover with a compatible platform
-   release. A failed readback after activation can mean starts are already enabled. An idle snapshot
-   cannot authorize a return to the legacy launcher.
-
-### Read-only filesystem acceptance
-
-Production exposes the `readback` dispatch for installed bindings and migration counters. The mounted
-acceptance workflow also requires a repository grant for `administer` on its exact test filesystem.
-The organization owner supplies that grant before the paid dispatch is enabled. The workflow gets its
-worker pool and filesystem mount permissions through its declared bindings.
-
-An exclusive reservation needs a signed record naming the account, connection, region, share ID and
-provider UUID. Reuse it when the exact share readback confirms it is ready. With a complete reservation
-inventory and no eligible share, the approved fallback is one 50 GiB Standard share, capped at $7.50 at
-[DigitalOcean's published rates](https://docs.digitalocean.com/products/nfs/details/pricing/). The temporary
-filesystem is `jive-compute-test/compute-check-temporary` on the test attachment.
-
-1. For temporary storage, read the last successful, removed, mountless `computeCheck` worker on the
-   exact connection to confirm the region. The connector requests the regional default VPC. Commit the
-   single allocation attempt before calling `createFresh`. Save the returned share UUID and UTC receipt
-   time, then confirm that exact share is ready. A conflict or lost reply leaves the proof unresolved.
-2. Bind `computeMountCheck.inputs` to the share UUID and submit the task in one transaction. The
-   platform starts each step through its bound worker pool. While each Droplet is active, the
-   authenticated worker records its region and VPC through the connector and compares them with the
-   exact share. Completion requires a matching receipt.
-3. The seed step writes known bytes into a new fixture directory. The read-only step reads the file,
-   verifies that a write fails with `EROFS`, and retains `machine.json`. The cleanup step removes the
-   fixture directory's known files through a writable mount of the same pinned share.
-4. Disable the proof and confirm worker removal. Preserve a reserved share. For an owned temporary
-   share, call `removeExact` through its original connector identity and require `getExact` to return
-   `missing` for the recorded UUID. Keep the creation and deletion timestamps with the proof receipt.
-   An unresolved receipt blocks another allocation until reconciled.
 
 ## Tests
 

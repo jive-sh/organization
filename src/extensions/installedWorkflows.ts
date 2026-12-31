@@ -1,6 +1,6 @@
 import type { Workflow } from "@jive-sh/workflow-platform";
 import { Option } from "effect";
-import { computeAlwaysCheck, computeCheck, computeMirrorCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
+import { computeCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
 import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
 import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
@@ -46,13 +46,6 @@ export const dependencyUpdatesEventMapperConfig = {
  */
 export const workflows = [
   fromInstalledPackage(computeCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
-  // Its CPU budget stays 0, so it keeps no machine, except while the always check holds a lease (computeAlwaysCheck.ts).
-  fromInstalledPackage(computeAlwaysCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
-  // The manifest binds the worker pool. The proof stays idle without its filesystem.
-  fromInstalledPackage(computeMountCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
-  // The git mirror proof (jive-sh/workflow-platform#60). Its CPU budget stays 0, so it starts no machine, and its volume
-  // and source repository stay unbound until the proof is approved (README).
-  fromInstalledPackage(computeMirrorCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
   // The original 0.4.0 definition carries its own worker provenance. No style classifier is bound here.
   withoutStyleJudge(commentAnswering.graph),
   {

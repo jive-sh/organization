@@ -6,7 +6,6 @@ import { makeFunctionReference } from "convex/server";
 import { Array, Option, pipe, Predicate } from "effect";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
-import * as computeProof from "../dist/convex/computeProof";
 import http from "../dist/convex/http";
 import { organization } from "../dist/convex/organization";
 import schema from "../dist/convex/schema";
@@ -46,7 +45,6 @@ async function server(registered: "this version" | "an earlier version" = "this 
   const t = convexTest(schema, {
     ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
-    "./app/computeProof.ts": async () => computeProof,
     "./app/http.ts": async () => ({ default: http }),
     "./app/workers.ts": async () => workers,
     "./app/workflows.ts": async () => installation,

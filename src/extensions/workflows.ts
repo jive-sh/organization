@@ -7,9 +7,8 @@ import { organizationDefinition } from "./organizationDefinition";
 import { guardedRegistration } from "./skillRefinementRegistration";
 
 /**
- * The module jive-abstract-organization generates, with two changes. `registerOne` holds a change of Skill refinement's
+ * The module jive-abstract-organization generates, with one change: `registerOne` holds a change of Skill refinement's
  * version while any of its tasks has begun (`guardedRegistration`); the platform's own is `registerDefinition`.
- * `bindResource` stays for `computeProof.ts`, which binds one resource at a time.
  */
 export const {
   list,
@@ -22,7 +21,6 @@ export const {
   remove,
   setBudgets,
   provisionResource,
-  bindResource,
   bindResources,
   unbindResource,
   unboundResources,

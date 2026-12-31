@@ -2,9 +2,8 @@
 # This hook runs inside the existing reusable pipeline's Production job. Verification never invokes deploy.
 set +x
 set -euo pipefail
-# A normal deploy and the provisioner receive no inherited proof controls.
-unset COMPUTE_CHECK_APPROVED COMPUTE_CHECK_ACCOUNT COMPUTE_CHECK_REGION COMPUTE_CHECK_INVENTORY
-unset COMPUTE_CHECK_TEMPORARY COMPUTE_CHECK_STORAGE COMPUTE_SCOPED_CLEANUP_VERIFIED COMPUTE_PROOF_MODE
+# A normal deploy and the provisioner receive no inherited compute check controls.
+unset COMPUTE_CHECK_APPROVED COMPUTE_CHECK_ACCOUNT
 case ${GITHUB_EVENT_NAME:-} in
   push) exec jive-organization cicd deploy ;;
   workflow_dispatch) ;;
@@ -20,13 +19,13 @@ case "$mode" in
   normal)
     jq -e 'all(to_entries[]; .key == "compute_mode" or (.value == ""))' <<<"$inputs" >/dev/null
     exec jive-organization cicd deploy ;;
-  readback|check|warm) ;;
+  readback|check) ;;
   *) exit 1 ;;
 esac
 
 umask 077
 phase=identity
-trap 'echo "::error::Compute verification stopped during $phase. Inspect this run and any stored proof before retrying."' ERR
+trap 'echo "::error::Compute verification stopped during $phase. Inspect this run before retrying."' ERR
 pool=jive-compute-test
 attachment=computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3
 [[ $GITHUB_ACTIONS == true && $GITHUB_REPOSITORY == jive-sh/organization && $GITHUB_REPOSITORY_ID == 1477074706 &&
@@ -110,7 +109,7 @@ export COMPUTE_CHECK_ACCOUNT COMPUTE_CHECK_APPROVED="$pool"
 source ci/compute-ci.sh
 source ci/compute-team.sh
 [[ $connection == "$attachment" ]]
-verifyProofAttachment >/dev/null
+verifyAttachment >/dev/null
 phase=readback
 export GITHUB_STEP_SUMMARY="$summary"
 bash ci/compute-readback.sh | tee -a "$summary"
@@ -119,7 +118,4 @@ case "$mode" in
   check)
     phase=check
     bash ci/compute-check-task.sh | tee -a "$summary" ;;
-  warm)
-    phase=warm
-    bash ci/compute-warm-task.sh | tee -a "$summary" ;;
 esac

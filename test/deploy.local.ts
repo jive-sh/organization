@@ -52,7 +52,6 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "remove",
       "setBudgets",
       "provisionResource",
-      "bindResource",
       "bindResources",
       "unbindResource",
       "unboundResources",
@@ -89,9 +88,8 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "bindingImmutableIds",
       "modelGroups",
     ];
-    const compute = ["prepare", "prepareComponent", "wake", "launch", "worker", "claim", "settle", "launched"];
-    const proof = ["begin", "arm", "allocated", "submit", "disable", "finish"].map((name) => `computeProof:${name}`);
-    for (const path of [...proof, ...names.map((name) => `workflows:${name}`), ...compute.map((name) => `computeLauncher:${name}`)]) {
+    const compute = ["prepare", "wake", "launch", "worker", "claim", "settle", "launched"];
+    for (const path of [...names.map((name) => `workflows:${name}`), ...compute.map((name) => `computeLauncher:${name}`)]) {
       for (const call of [
         () => newClient().query(makeFunctionReference<"query">(path), {}),
         () => newClient().mutation(makeFunctionReference<"mutation">(path), {}),
@@ -183,6 +181,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "connectors:configurePasskeySigners",
       "connectors:runDeploySetup",
       "connectors:signPasskey",
+      "connectors:readback",
       "keys:initialize",
       "keys:signSshInternal",
       "teams:syncResourceGrants",
