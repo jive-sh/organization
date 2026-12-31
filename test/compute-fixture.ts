@@ -14,6 +14,7 @@ import { compute } from "jive-resource-provider-compute";
 import manifest from "../package.json";
 import * as computeAlwaysCheck from "../dist/convex/computeAlwaysCheck";
 import * as computeLauncher from "../dist/convex/computeLauncher";
+import * as computeMirrorCheck from "../dist/convex/computeMirrorCheck";
 import * as computeProof from "../dist/convex/computeProof";
 import { platformOf } from "../dist/convex/platform";
 import schema from "../dist/convex/schema";
@@ -39,6 +40,28 @@ export const share = `${pool}/data`;
 const siteUrl = "https://fixture.convex.site";
 
 export const leaseMs = 60_000;
+/** The one share the git mirror proof creates, the GitHub connection its `source` is read through, and that repository. */
+export const mirrorShare = "jive-compute-test/compute-mirror-temporary";
+export const githubConnection = "k17aaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+export const SOURCE = "jive-sh/workflow-platform";
+
+/**
+ * What the fake DigitalOcean connector does with the mirror proof's share, which a test may change before it runs: what
+ * a creation answers ("lost" makes the share and then throws, as an action that dies before its answer is kept does;
+ * "unanswered" throws before it makes one, as a creation that answers only later does),
+ * how many reads say a new share isn't ready yet, how many reads and removals by ID throw, and how many removals it
+ * refuses. `calls` records each filesystem call, and `githubGrants` each grant set `source`'s holder got.
+ */
+export interface MirrorShares {
+  creation: "created" | "refused" | "lost" | "unanswered";
+  notReadyReads: number;
+  readThrows: number;
+  removalThrows: number;
+  removalRefusals: number;
+  readonly live: Map<string, { readonly region: string; reads: number }>;
+  readonly calls: Array<string>;
+  readonly githubGrants: Array<ReadonlyArray<string>>;
+}
 
 export const begin = makeFunctionReference<"mutation">("computeProof:begin");
 export const submit = makeFunctionReference<"mutation">("computeProof:submit");
@@ -100,6 +123,7 @@ export async function fixture({
     "./app/_generated/api.ts": async () => ({}),
     "./app/computeProof.ts": async () => computeProof,
     "./app/computeAlwaysCheck.ts": async () => computeAlwaysCheck,
+    "./app/computeMirrorCheck.ts": async () => computeMirrorCheck,
     "./app/workers.ts": async () => workers,
     "./app/workflows.ts": async () => installation,
     "./app/computeLauncher.ts": async () => computeLauncher,
@@ -134,6 +158,21 @@ export async function fixture({
   const owns = (holder: string, name: string) =>
     name.startsWith(pool + "/") && Option.contains(Option.fromUndefinedOr(creators.get(name)), holder) && permitted(holder).includes("run");
   const placement = { region: "nyc2", vpcId, available: true };
+  const shares: MirrorShares = {
+    creation: "created",
+    notReadyReads: 0,
+    readThrows: 0,
+    removalThrows: 0,
+    removalRefusals: 0,
+    live: new Map(),
+    calls: [],
+    githubGrants: [],
+  };
+  const filesystemCall = {
+    connection: v.literal(localConnection),
+    id: v.literal(mirrorShare),
+    caller: v.object({ organization: v.literal("jive-sh"), holder: v.literal("repository:1477074706") }),
+  };
   t.registerComponent(MOUNT, defineSchema({}), {
     "./connector/_generated/api.ts": async () => ({}),
     "./connector/connection.ts": async () => ({
@@ -161,15 +200,72 @@ export async function fixture({
           expect(args.organization).toBe("jive-sh");
           expect(["workflow:computeCheck", "workflow:computeAlwaysCheck", "workflow:computeMountCheck", "workflow:computeMirrorCheck"]).toContain(args.holder);
           const mounts = args.holder === "workflow:computeMountCheck" && args.grants.length === 2;
+          const mirrors = args.holder === "workflow:computeMirrorCheck" && args.grants.length === 2;
           const expected = [
             { resourceType: "worker", permission: "run", instance: pool },
             ...(mounts ? [{ resourceType: "filesystem", permission: "mount", instance: share, immutableId: reservedShareId }] : []),
+            ...(mirrors ? [{ resourceType: "filesystem", permission: "mount", instance: mirrorShare, immutableId: createdShareId }] : []),
           ];
           const declared = args.grants.map((grant) => grant.permission).sort();
           permissions.set(args.holder, declared);
           if (args.holder === "workflow:computeMountCheck") proofGrants.push(declared);
           expect(args.grants).toHaveLength(expected.length);
           for (const grant of expected) expect(args.grants).toContainEqual(grant);
+        },
+      }),
+    }),
+    "./connector/filesystems.ts": async () => ({
+      createFresh: internalActionGeneric({
+        args: { ...filesystemCall, region: v.string(), sizeGib: v.number() },
+        handler: (_, { region, sizeGib }) => {
+          shares.calls.push(`createFresh ${region} ${sizeGib}`);
+          if (shares.creation === "refused") return { status: "refused", reason: "DigitalOcean has no NFS in that region" };
+          if (shares.creation === "unanswered") throw new Error("DigitalOcean hasn't answered yet");
+          shares.live.set(createdShareId, { region, reads: 0 });
+          if (shares.creation === "lost") throw new Error("the action died before its answer was kept");
+          return { status: "created", shareId: createdShareId, region };
+        },
+      }),
+      getExact: internalActionGeneric({
+        args: { ...filesystemCall, shareId: v.string() },
+        handler: (_, { shareId }) => {
+          shares.calls.push(`getExact ${shareId}`);
+          if (shares.readThrows > 0) {
+            shares.readThrows -= 1;
+            throw new Error("DigitalOcean didn't answer");
+          }
+          return Option.match(Option.fromUndefinedOr(shares.live.get(shareId)), {
+            onNone: () => ({ status: "missing" }),
+            onSome: (one) => {
+              one.reads += 1;
+              return { status: "found", shareId, region: one.region, vpcIds: [vpcId], ready: one.reads > shares.notReadyReads };
+            },
+          });
+        },
+      }),
+      removeExact: internalActionGeneric({
+        args: { ...filesystemCall, shareId: v.string() },
+        handler: (_, { shareId }) => {
+          shares.calls.push(`removeExact ${shareId}`);
+          if (shares.removalThrows > 0) {
+            shares.removalThrows -= 1;
+            throw new Error("DigitalOcean didn't answer");
+          }
+          if (shares.removalRefusals > 0) {
+            shares.removalRefusals -= 1;
+            return { status: "refused", reason: "DigitalOcean is busy" };
+          }
+          return shares.live.delete(shareId) ? { status: "removed" } : { status: "missing" };
+        },
+      }),
+      // By the share's exact name, as the connector's `remove` does: the one share of that name, whatever its ID.
+      remove: internalActionGeneric({
+        args: filesystemCall,
+        handler: (_, { id }) => {
+          shares.calls.push(`remove ${id}`);
+          const named = [...shares.live.keys()];
+          for (const shareId of named) shares.live.delete(shareId);
+          return named.length > 0 ? { status: "removed" } : { status: "missing" };
         },
       }),
     }),
@@ -226,6 +322,31 @@ export async function fixture({
       }),
     }),
   });
+  // A GitHub connector, for the mirror proof's `source`: it provides git-host repositories and records each grant.
+  t.registerComponent("github", defineSchema({}), {
+    "./connector/_generated/api.ts": async () => ({}),
+    "./connector/connection.ts": async () => ({
+      types: queryGeneric({ args: {}, handler: () => [{ provider: "git-host", type: "repository", permissions: ["read"] }] }),
+      forOrganization: queryGeneric({
+        args: { organization: v.string() },
+        handler: () => [
+          {
+            connection: githubConnection,
+            account: { id: "jive-sh", name: "jive-sh" },
+            expiresAt: NOTHING,
+            resources: [{ provider: "git-host", resourceType: "repository" }],
+          },
+        ],
+      }),
+      allow: mutationGeneric({
+        args: { organization: v.string(), connection: v.string(), holder: v.string(), grants: v.array(grantValidator) },
+        handler: (_, args) => {
+          expect(args).toMatchObject({ organization: "jive-sh", connection: githubConnection, holder: "workflow:computeMirrorCheck" });
+          shares.githubGrants.push(args.grants.map((grant) => `${grant.permission} ${grant.resourceType} ${grant.instance}`));
+        },
+      }),
+    }),
+  });
   await t.run(async (ctx) => {
     await ctx.db.insert("computePreparation", { organization: "jive-sh", mount: MOUNT, active: true, workerScopedPool: pool });
   });
@@ -242,7 +363,7 @@ export async function fixture({
     });
   }
   if (withProofBindings) await t.mutation(bind, { workflow, resource: "inputs", connection, instance: share, immutableId: reservedShareId });
-  return Object.assign(t, { lifecycle, placement, sessions, specs });
+  return Object.assign(t, { lifecycle, placement, sessions, specs, shares });
 }
 export type Fixture = Awaited<ReturnType<typeof fixture>>;
 /** The proof begins with nothing bound to its input. */

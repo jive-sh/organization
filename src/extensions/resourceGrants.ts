@@ -28,6 +28,14 @@ export const repositoryDeployGrants: ReadonlyArray<RepositoryDeployGrantSpec> = 
     mount: "cloudflare",
     grants: [{ resourceType: "deployment", instance: "jive-edge", permission: "deploy" }],
   },
+  {
+    // The git mirror proof's one temporary 50 GiB share (jive-sh/workflow-platform#60), which it creates with
+    // `createFresh` and removes with `removeExact`. This grant reaches that share and no other, and no droplet.
+    repository: "jive-sh/organization",
+    repositoryId: "1477074706",
+    mount: "computeDigitalOcean",
+    grants: [{ resourceType: "filesystem", instance: "jive-compute-test/compute-mirror-temporary", permission: "administer" }],
+  },
 ];
 
 /**

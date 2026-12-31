@@ -5,6 +5,7 @@ set -euo pipefail
 # A normal deploy and the provisioner receive no inherited proof controls.
 unset COMPUTE_CHECK_APPROVED COMPUTE_CHECK_ACCOUNT COMPUTE_CHECK_REGION COMPUTE_CHECK_INVENTORY
 unset COMPUTE_CHECK_TEMPORARY COMPUTE_CHECK_STORAGE COMPUTE_SCOPED_CLEANUP_VERIFIED COMPUTE_PROOF_MODE
+unset COMPUTE_MIRROR_REGION COMPUTE_MIRROR_SOURCE
 case ${GITHUB_EVENT_NAME:-} in
   push) exec jive-organization cicd deploy ;;
   workflow_dispatch) ;;
@@ -14,13 +15,20 @@ esac
 inputs=$(jq -cse '
   select(length == 1) | .[0].inputs |
   select(type == "object" and all(.[]; type == "string") and
-    (keys - ["package","version","expected_head","compute_mode","compute_head","compute_approval"] == []))' "$GITHUB_EVENT_PATH")
+    (keys - ["package","version","expected_head","compute_mode","compute_head","compute_approval","compute_region","compute_source"] == []))' "$GITHUB_EVENT_PATH")
 mode=$(jq -er '.compute_mode | select(test("^[a-z-]+\\z"))' <<<"$inputs")
 case "$mode" in
   normal)
     jq -e 'all(to_entries[]; .key == "compute_mode" or (.value == ""))' <<<"$inputs" >/dev/null
     exec jive-organization cicd deploy ;;
-  readback|check|warm) ;;
+  readback|check|warm)
+    # Only the mirror proof takes a region and a GitHub connection.
+    jq -e '[.compute_region, .compute_source] | all(. == null or . == "")' <<<"$inputs" >/dev/null ;;
+  mirror)
+    # The DigitalOcean region its share is made in, and the GitHub connection its source is read through. Neither is a
+    # secret, and neither is kept in this repository.
+    COMPUTE_MIRROR_REGION=$(jq -er '.compute_region | select(test("^[a-z]+[0-9]+\\z"))' <<<"$inputs")
+    COMPUTE_MIRROR_SOURCE=$(jq -er '.compute_source | select(test("^[a-z0-9]{16,64}\\z"))' <<<"$inputs") ;;
   *) exit 1 ;;
 esac
 
@@ -117,4 +125,7 @@ case "$mode" in
   warm)
     phase=warm
     bash ci/compute-warm-task.sh | tee -a "$summary" ;;
+  mirror)
+    phase=mirror
+    COMPUTE_MIRROR_REGION=$COMPUTE_MIRROR_REGION COMPUTE_MIRROR_SOURCE=$COMPUTE_MIRROR_SOURCE bash ci/compute-mirror-task.sh | tee -a "$summary" ;;
 esac

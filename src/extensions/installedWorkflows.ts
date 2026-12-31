@@ -51,7 +51,7 @@ export const workflows = [
   // The manifest binds the worker pool. The proof stays idle without its filesystem.
   fromInstalledPackage(computeMountCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
   // The git mirror proof (jive-sh/workflow-platform#60). Its CPU budget stays 0, so it starts no machine, and its volume
-  // and source repository stay unbound until the proof is approved (README).
+  // and source repository stay unbound, except while a `mirror` run holds a lease (computeMirrorCheck.ts).
   fromInstalledPackage(computeMirrorCheck, "jive-agentic-workflow-compute-check", "https://github.com/jive-sh/jive-agentic-workflow-compute-check"),
   // The original 0.4.0 definition carries its own worker provenance. No style classifier is bound here.
   withoutStyleJudge(commentAnswering.graph),

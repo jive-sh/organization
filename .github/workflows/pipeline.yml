@@ -17,15 +17,21 @@ on:
       expected_head:
         type: string
       compute_mode:
-        description: Deploy the organization, read back the deployed compute binding, also prove a warm computeCheck machine with two tasks (check), or a machine kept by always that renews its session, about 30 minutes (warm).
+        description: Deploy the organization, read back the deployed compute binding, also prove a warm computeCheck machine with two tasks (check), a machine kept by always that renews its session, about 30 minutes (warm), or machines sharing a volume of git mirrors, about 30 minutes and up to $7.56 (mirror).
         type: choice
         default: normal
-        options: [normal, readback, check, warm]
+        options: [normal, readback, check, warm, mirror]
       compute_head:
         description: Reviewed full main SHA for verification (keep expected_head empty)
         type: string
       compute_approval:
         description: Verification pool, jive-compute-test
+        type: string
+      compute_region:
+        description: mirror only. The DigitalOcean region its share is made in, one that offers NFS
+        type: string
+      compute_source:
+        description: mirror only. The ID of the GitHub connection its source repository is read through
         type: string
 
 # A reusable workflow can only reduce the caller's permissions, never raise them. The deploy job needs
@@ -63,7 +69,7 @@ jobs:
     # A compute run must never take the dependency-preparation route or its independent lock.
     if: >-
       github.event_name != 'workflow_dispatch' ||
-      (inputs.compute_mode == 'normal' && !inputs.compute_head && !inputs.compute_approval) ||
+      (inputs.compute_mode == 'normal' && !inputs.compute_head && !inputs.compute_approval && !inputs.compute_region && !inputs.compute_source) ||
       (inputs.compute_mode != 'normal' && github.repository == 'jive-sh/organization' &&
        github.repository_id == '1477074706' && github.ref == 'refs/heads/main' &&
        github.sha == inputs.compute_head && !inputs.package && !inputs.version && !inputs.expected_head)

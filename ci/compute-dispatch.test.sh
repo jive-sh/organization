@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Call the verification router with fixed synthetic events. No external programs can authenticate.
-set -euo pipefail
+set -Eeuo pipefail
+# A check that fails says where, and from where it was called, instead of ending the test silently.
+trap 'echo "compute-dispatch.test.sh: the check at line $LINENO failed (called from lines ${BASH_LINENO[*]})" >&2' ERR
 router=$PWD/ci/compute-dispatch.sh
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -102,6 +104,17 @@ done
   stopped "$readback" expect-stub
   stopped "$check" expect-stub
   stopped "$warm" expect-stub
+  # The mirror proof takes a region and the GitHub connection its source is read through; no other mode takes either.
+  mirror=$(jq -c '.inputs.compute_mode="mirror" | .inputs.compute_region="nyc2" | .inputs.compute_source="k17aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' <<<"$paid")
+  stopped "$mirror" expect-stub
+  for changed in 'del(.compute_region)' '.compute_region=""' '.compute_region="nyc 2"' '.compute_region="nyc2\n"' 'del(.compute_source)' \
+    '.compute_source="github:k17aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' '.compute_source="short"' '.compute_source="K17AAAAAAAAAAAAAAAAAAAAAAAAAAAAA"'; do
+    stopped "$(jq -c ".inputs |= ($changed)" <<<"$mirror")"
+  done
+  for other in "$readback" "$check" "$warm"; do
+    stopped "$(jq -c '.inputs.compute_region="nyc2"' <<<"$other")"
+    stopped "$(jq -c '.inputs.compute_source="k17aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' <<<"$other")"
+  done
   # Every part of the trusted job's identity stops a check before sign-in.
   for changed in GITHUB_ACTIONS=false GITHUB_REPOSITORY=jive-sh/other GITHUB_REPOSITORY_ID=1 \
     GITHUB_WORKFLOW_REF=jive-sh/organization/.github/workflows/other.yml@refs/heads/main GITHUB_REF=refs/heads/other \
@@ -163,7 +176,7 @@ for mode in check warm; do
   jq -cn --arg mode "$mode" '{inputs:{compute_mode:$mode,compute_head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",compute_approval:"jive-compute-test"}}' > "$GITHUB_EVENT_PATH"
   [[ $(GITHUB_EVENT_NAME=push bash "$router") == normal-deploy && ! -e $COMPUTE_FIXTURE_AUTH_ATTEMPT ]]
 done
-grep -Eq '^ +options: \[normal, readback, check, warm\]$' .github/workflows/pipeline.yml
+grep -Eq '^ +options: \[normal, readback, check, warm, mirror\]$' .github/workflows/pipeline.yml
 
 # The selected row supplies the raw ID. A sibling on this team blocks even when expired.
 account() { jq -ser --arg id installed -f ci/compute-account.jq; }

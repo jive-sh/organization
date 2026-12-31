@@ -16,11 +16,12 @@ or the organization runs it (self-hosted), as the organization chose when it was
   - `computeCheck` and `computeMountCheck` from `jive-agentic-workflow-compute-check`. The first checks a
     platform-started worker and the file store, and keeps its machine warm for 120 seconds after each task. The
     second tests a read-only mount when explicitly bound.
-  - `computeMirrorCheck` from the same package (0.10.0), the proof that machines share a volume of git mirrors
+  - `computeMirrorCheck` from the same package (0.11.0), the proof that machines share a volume of git mirrors
     ([jive-sh/workflow-platform#60](https://github.com/jive-sh/workflow-platform/issues/60)). Its machines run on the same
     `jive-compute-test` pool. Its CPU budget is 0, so it starts no machine. Its `mirrors` volume and its `source`
-    repository are both unbound until the proof is approved: `source` is then bound to `jive-sh/workflow-platform`, and the
-    proof's own run creates, binds and removes the volume.
+    repository are unbound, except during a `mirror` run
+    ([Prove machines share a volume of git mirrors](#prove-machines-share-a-volume-of-git-mirrors)), which binds both for
+    one lease and creates and removes the volume.
   - `commentAnswering` from
     `jive-agentic-workflow-comment-answering`, which answers the comments members leave on the elements of its
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
@@ -202,12 +203,15 @@ or the organization runs it (self-hosted), as the organization chose when it was
 
 ## Compute check
 
-The release manifest binds `computeCheck.machines`, `computeAlwaysCheck.machines` and `computeMountCheck.machines` to
-the same named `computeCheckWorkers` pool, `jive-compute-test`, on
+The release manifest binds `computeCheck.machines`, `computeAlwaysCheck.machines`, `computeMountCheck.machines` and
+`computeMirrorCheck.machines` to the same named `computeCheckWorkers` pool, `jive-compute-test`, on
 `computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`. The workflow declares its command, internet
 access, one CPU, 1 GiB of memory, a 600-second limit per task, at most one worker and `filesystems: []`.
 An ordinary `request` with empty fields runs `computeCheck › onMachine` and retains `machine.json`.
-Deploying this manifest creates no storage.
+Deploying this manifest creates no storage. Since 0.60.0 it grants this repository `administer` on exactly one share,
+`jive-compute-test/compute-mirror-temporary`, which the git mirror proof of
+[jive-sh/workflow-platform#60](https://github.com/jive-sh/workflow-platform/issues/60) creates and removes, and on no other
+share and no droplet.
 
 `computeCheck` keeps its machine warm (`keepWarm: { kind: "idle", seconds: 120 }`, `@jive-sh/workflow-platform`
 6.2.0): the machine waits 120 seconds after each task for the next one, then exits with code 0 and is removed. A warm
@@ -339,6 +343,84 @@ The last line is one JSON object:
 An owner may raise `computeAlwaysCheck`'s CPU budget by hand on its workflow page. That keeps one 1-CPU, 1 GiB droplet
 running around the clock until they set the budget back to 0 on the same page. No lease ends it, and `begin` refuses
 to start while it is raised.
+
+### Prove machines share a volume of git mirrors
+
+The `mirror` dispatch proves on DigitalOcean what `@jive-sh/workflow-platform` 6.8.0 and later rest on for steps that
+keep git mirrors ([jive-sh/workflow-platform#60](https://github.com/jive-sh/workflow-platform/issues/60)): machines
+share one volume of bare mirrors, a warm machine only fetches, a read-only mount refuses writes, and the `flock` every
+writer takes keeps two machines apart and is released when the machine that holds it is removed. It takes two more
+inputs, neither a secret and neither kept here: `compute_region`, a DigitalOcean region that offers Network File
+Storage (`nyc2`, `ams3`, `atl1`, `ric1`, `mkc1` or `mem1`, by its
+[availability table](https://docs.digitalocean.com/products/nfs/details/availability/)), and `compute_source`, the ID
+of the GitHub connection that `computeMirrorCheck.source` is read through. The machines go to the share's region:
+
+```sh
+gh workflow run pipeline.yml --repo jive-sh/organization --ref main \
+  -f compute_mode=mirror -f compute_head="$(gh api repos/jive-sh/organization/commits/main --jq .sha)" \
+  -f compute_approval=jive-compute-test -f compute_region=<region> -f compute_source=<GitHub connection ID>
+```
+
+It makes every check and gate that `check` makes, deploys nothing, and a push never reaches it. No other mode takes
+`compute_region` or `compute_source`. Then `ci/compute-mirror-task.sh` runs, printing one line per part:
+
+1. With the pool idle and no `computeMirrorCheck` task queued, it calls the internal `computeMirrorCheck:begin`
+   ([`src/extensions/computeMirrorCheck.ts`](src/extensions/computeMirrorCheck.ts)). In one transaction this binds
+   `source` to `jive-sh/workflow-platform` through that connection, records the lease and schedules its `expire` 45
+   minutes later. `begin` refuses while another lease is active, while a share an earlier lease created isn't confirmed
+   removed, while any machine of the pool is starting or running, and while the budget is anything but 0. Prints
+   `Began lease …`.
+2. The organization's server creates `jive-compute-test/compute-mirror-temporary`, 50 GiB, in that region, as this
+   repository, the only holder the grant above names, and records the ID DigitalOcean gives it. Once DigitalOcean says it
+   is ready, it binds it to `mirrors`, pinned to that ID, and raises the CPU budget to 2. The run waits for that for up to
+   15 minutes. Prints `Share … is ready after … s`.
+3. A first task on `main` fills the mirror on one machine and checks it out from it, then is read on a second machine
+   that mounts the volume read-only, where a write fails with `EROFS`. Prints `First task …: fetched on …, read on …`.
+4. A second task fetches on the same warm machine, which already has the mirror. Prints `Second task …`.
+5. A third task holds the mirror's lock for 540 seconds. Once it holds it, a fourth task is asked for, which must take
+   the lock to fetch; 30 seconds after its run is taken, the run removes the holder's machine through the launcher. Prints
+   `Holder …` and `Removed the holder's machine …`. The fourth task must then get the lock, long before the 540 seconds
+   would have run out, and end `checked`. Prints `Waiter … got the lock and ended checked.`
+6. It calls `computeMirrorCheck:end` at once, which sets the budget back to 0 and unbinds `mirrors` and `source`. The
+   launcher drains the machines, and the organization's server removes the share once none of them is live and checks
+   that DigitalOcean no longer has it. The run waits for every droplet and the share to be confirmed gone, for up to 30
+   minutes. Prints `Ended the lease as …` and `Every machine and the share are confirmed removed.`
+
+A run takes about 30 minutes, and holds `main`'s pipeline queue for all of that time, as `warm` does.
+
+**What it costs**, from DigitalOcean's pages: the share at most $7.50, since Network File Storage is $0.15 per GiB per
+month with a 50 GiB minimum ([NFS pricing](https://docs.digitalocean.com/products/nfs/details/pricing/)), counted here
+as a whole month; and at most 6 droplets of 1 CPU and 1 GiB, each under an hour at $0.00893 an hour
+([droplet prices](https://www.digitalocean.com/pricing/droplets)): at most $0.06. **At most $7.56 in all.**
+
+What removes the share and the droplets when the run doesn't finish:
+
+- A failure at any point, an unexpected error included, ends the lease as `failed` at once and still waits for the
+  removal.
+- A cancelled job or a runner that dies leaves the lease to its `expire`, which the organization's server runs 45 minutes
+  after `begin`, without the job or a deploy. It does what `end` does: the budget goes to 0, both resources are unbound,
+  the launcher drains and removes the droplets within about 2 minutes, and the share is removed once they are gone.
+- Nothing is left for a person. Every try at creating, readying or removing the share is followed by the next one, which
+  the organization's server schedules before it makes the call, so a call that throws or never answers is tried again.
+  A removal tries each minute for 30 minutes, then each hour, until DigitalOcean no longer has the share. The lease shows
+  its tries, when the next is and why the last didn't remove it, and `begin` refuses, saying so, until the share is gone.
+- A creation that hasn't answered within 32 minutes, longer than the 30 minutes a Convex action may run, is taken as lost,
+  and the lease ends as failed. A share whose creation returned no ID is removed by its exact name, the one name the
+  grant allows, through the connector's `remove`; if no share has that name, it is recorded removed. An ID that still
+  comes later is kept, and the share is removed by it, even after the removal by name had found nothing.
+
+The last line is one JSON object:
+- `outcome`: `checked` when every check holds and the run didn't stop early, otherwise `failed`. `stoppedAt` names
+  where it stopped (`begin`, `share`, `first`, `warm`, `lock`, `end`, or `interrupted` for an unexpected error),
+  and `failed` lists the checks that did not hold.
+- `checks`: `shareReady`, `firstChecked`, `readOnlyRefusedWrite`, `readSawFetchedCommit`, `warmOnSameMachine`,
+  `warmCheckoutFaster` (the second task's checkout took less time than the first's), `holderMachineRemoved`,
+  `waiterGotLockAfterRemoval` (the waiter's run was taken before the removal, and its step started after it and before
+  the hold would have ended), `waiterChecked`, `leaseEnded`, `shareRemoved`, `machinesRemoved` and `poolIdle`.
+- `mirror`: the commit fetched, the mirror's packed size in KiB, and how long a fresh clone took, in seconds.
+- `seconds`: from `begin` until the share was ready, each task's checkout (from when its fetch was taken until its step
+  started), the waiter's wait after the removal, from the lease's end until the droplets were removed, and in total.
+- `tasks`, `killed`, `lease`, `launches`, `removals`, `pool` and `signIn`.
 
 ### Upgrade without overlapping launchers
 

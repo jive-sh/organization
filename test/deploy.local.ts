@@ -91,7 +91,9 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     ];
     const compute = ["prepare", "prepareComponent", "wake", "launch", "worker", "claim", "settle", "launched"];
     const proof = ["begin", "arm", "allocated", "submit", "disable", "finish"].map((name) => `computeProof:${name}`);
-    for (const path of [...proof, ...names.map((name) => `workflows:${name}`), ...compute.map((name) => `computeLauncher:${name}`)]) {
+    // The git mirror proof's lease creates and removes a share: only the deployment's key may reach it.
+    const mirror = ["begin", "end", "expire", "allocate", "removeShare", "lease", "reports"].map((name) => `computeMirrorCheck:${name}`);
+    for (const path of [...proof, ...mirror, ...names.map((name) => `workflows:${name}`), ...compute.map((name) => `computeLauncher:${name}`)]) {
       for (const call of [
         () => newClient().query(makeFunctionReference<"query">(path), {}),
         () => newClient().mutation(makeFunctionReference<"mutation">(path), {}),

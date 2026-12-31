@@ -113,12 +113,40 @@ const computeAlwaysLeases = defineTable({
   endedAs: v.optional(v.union(v.literal("checked"), v.literal("failed"), v.literal("expired"))),
 }).index("by_active", ["active"]);
 
+/**
+ * Each lease of the git mirror proof (computeMirrorCheck.ts): the share it created, by the ID DigitalOcean gave it, and
+ * what became of that share; the scheduled call that ends the lease at `expiresAt`; and how it ended. At most one is
+ * `active`. A lease keeps its share state after it ends, until the share is `removed`: the removal goes on, each minute
+ * and then each hour, with its tries, the next one and why the last one didn't remove it, and `begin` refuses until then.
+ * A `removing` share with no `shareId` is removed by its name: its creation returned no ID.
+ */
+const computeMirrorLeases = defineTable({
+  active: v.boolean(),
+  requestedBy: v.string(),
+  region: v.string(),
+  startedAt: v.number(),
+  expiresAt: v.number(),
+  expiry: v.optional(v.id("_scheduled_functions")),
+  share: v.union(v.literal("creating"), v.literal("created"), v.literal("ready"), v.literal("removing"), v.literal("removed")),
+  shareId: v.optional(v.string()),
+  readyAt: v.optional(v.number()),
+  readyChecks: v.number(),
+  removalAttempts: v.number(),
+  nextRemoval: v.optional(v.id("_scheduled_functions")),
+  nextRemovalAt: v.optional(v.number()),
+  endedAt: v.optional(v.number()),
+  endedAs: v.optional(v.union(v.literal("checked"), v.literal("failed"), v.literal("expired"))),
+  removedAt: v.optional(v.number()),
+  reason: v.optional(v.string()),
+}).index("by_active", ["active"]);
+
 /** Organization-specific Convex tables merged into the generated schema by `jive-organization cicd build`. */
 export const extraTables = {
   npmTrustPrivateTargets,
   computeMigrations,
   computeProofs,
   computeAlwaysLeases,
+  computeMirrorLeases,
   convexUsageSnapshots,
   observabilityDashboards,
 };
