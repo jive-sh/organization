@@ -3,7 +3,7 @@
   "license": "MIT",
   "name": "jive-sh-organization",
   "description": "The jive-sh organization: its Convex server, which installs its connectors and workflows, deployed to the organization's Convex server on Jive.",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -14,7 +14,7 @@
     "jive-abstract-organization": "0.88.4",
     "jive-agentic-workflow-command-doc-maintenance": "0.6.0",
     "jive-agentic-workflow-comment-answering": "0.9.4",
-    "jive-agentic-workflow-compute-check": "0.8.0",
+    "jive-agentic-workflow-compute-check": "0.9.0",
     "jive-agentic-workflow-dependency-updates": "0.2.0",
     "jive-agentic-workflow-skill-refinement": "0.11.0",
     "jive-connector-cloudflare": "0.6.1",
@@ -38,7 +38,7 @@
   "scripts": {
     "jive:cicd:build:plan": "jive-organization cicd build-plan",
     "jive:cicd:build": "bun run prepare:legacy && jive-organization cicd build",
-    "jive:cicd:audit": "bun run prepare:legacy && jive-organization cicd audit && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh",
+    "jive:cicd:audit": "bun run prepare:legacy && jive-organization cicd audit && bash ci/compute-proof.test.sh && bash ci/compute-dispatch.test.sh && bash ci/compute-warm.test.sh",
     "jive:cicd:deploy:plan": "jive-organization cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-organization cicd upload-artifacts",
     "jive:cicd:deploy": "bash ci/compute-dispatch.sh",
@@ -52,6 +52,13 @@
       "resources": [
         {
           "workflow": "computeCheck",
+          "resource": "machines",
+          "provider": "compute",
+          "name": "computeCheckWorkers",
+          "type": "worker"
+        },
+        {
+          "workflow": "computeAlwaysCheck",
           "resource": "machines",
           "provider": "compute",
           "name": "computeCheckWorkers",

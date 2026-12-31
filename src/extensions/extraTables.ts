@@ -99,11 +99,26 @@ const computeProofs = defineTable({
   cleanedAt: v.optional(v.number()),
 }).index("by_allocation", ["allocationAttempted"]);
 
+/**
+ * Each lease of the always check (computeAlwaysCheck.ts): when the deploy job raised the workflow's CPU budget, the
+ * scheduled call that sets it back to 0 at `expiresAt`, and when and how the lease ended. At most one is `active`.
+ */
+const computeAlwaysLeases = defineTable({
+  active: v.boolean(),
+  requestedBy: v.string(),
+  startedAt: v.number(),
+  expiresAt: v.number(),
+  expiry: v.optional(v.id("_scheduled_functions")),
+  endedAt: v.optional(v.number()),
+  endedAs: v.optional(v.union(v.literal("checked"), v.literal("failed"), v.literal("expired"))),
+}).index("by_active", ["active"]);
+
 /** Organization-specific Convex tables merged into the generated schema by `jive-organization cicd build`. */
 export const extraTables = {
   npmTrustPrivateTargets,
   computeMigrations,
   computeProofs,
+  computeAlwaysLeases,
   convexUsageSnapshots,
   observabilityDashboards,
 };

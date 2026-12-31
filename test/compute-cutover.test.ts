@@ -178,6 +178,7 @@ test("normal requests still launch without storage after a lost proof submission
   const normal = platformOf("computeCheck");
   expect(manifest.jive.organization.resources.map(({ workflow, resource }) => [workflow, resource])).toEqual([
     ["computeCheck", "machines"],
+    ["computeAlwaysCheck", "machines"],
     [workflow, "machines"],
   ]);
   expect(manifest.jive.organization.namedResources.some((entry) => String(entry.type) === "filesystem")).toBe(false);
@@ -196,6 +197,7 @@ test("normal requests still launch without storage after a lost proof submission
   expect(await t.run((ctx) => ctx.db.query("computeLaunches").withIndex("by_creation_time").take(256))).toEqual([]);
   expect(await t.run((ctx) => ctx.db.query("resourceBindings").withIndex("by_creation_time").take(256))).toMatchObject([
     { workflow: "computeCheck", resource: "machines", instance: pool },
+    { workflow: "computeAlwaysCheck", resource: "machines", instance: pool },
     { workflow, resource: "machines", instance: pool },
   ]);
   await t.mutation(normal.workflows.register, { ...registration, graph: computeCheck.graph });

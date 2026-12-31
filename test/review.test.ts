@@ -232,7 +232,7 @@ test("only skill refinement uses review and a same-version registration preserve
   });
 });
 
-test("all seven installed definitions retain their identities, labeled queues and member-only measurements", async () => {
+test("all eight installed definitions retain their identities, labeled queues and member-only measurements", async () => {
   const t = convexTest(schema, {
     ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
@@ -241,6 +241,7 @@ test("all seven installed definitions retain their identities, labeled queues an
   });
   const packages = {
     computeCheck: "jive-agentic-workflow-compute-check",
+    computeAlwaysCheck: "jive-agentic-workflow-compute-check",
     computeMountCheck: "jive-agentic-workflow-compute-check",
     commentAnswering: "jive-agentic-workflow-comment-answering",
     skillRefinement: "jive-agentic-workflow-skill-refinement",

@@ -191,8 +191,8 @@ or the organization runs it (self-hosted), as the organization chose when it was
 
 ## Compute check
 
-The release manifest binds `computeCheck.machines` and `computeMountCheck.machines` to the same named
-`computeCheckWorkers` pool, `jive-compute-test`, on
+The release manifest binds `computeCheck.machines`, `computeAlwaysCheck.machines` and `computeMountCheck.machines` to
+the same named `computeCheckWorkers` pool, `jive-compute-test`, on
 `computeDigitalOcean:jd77bzafvry012w90k8majqqed8ke9j3`. The workflow declares its command, internet
 access, one CPU, 1 GiB of memory, a 600-second limit per task, at most one worker and `filesystems: []`.
 An ordinary `request` with empty fields runs `computeCheck › onMachine` and retains `machine.json`.
@@ -204,6 +204,12 @@ machine has no fixed lifetime. It renews its session between tasks and watches f
 `computeLauncher:renew` and `computeLauncher:waiting`, which
 [`src/extensions/computeLauncher.ts`](src/extensions/computeLauncher.ts) exports as public functions. Both answer
 only about the launch whose current session the caller presents. `computeMountCheck` keeps no machine warm.
+
+`computeAlwaysCheck` runs the same step on a machine that `keepWarm: { kind: "always" }` keeps, started even when no
+task is waiting. Its CPU budget is 0, so it starts no machine: its first registration takes that budget from its
+graph, and every later registration, as each deploy makes, keeps the budget it has. Only the `warm` dispatch
+([Check a machine kept by `always`](#check-a-machine-kept-by-always)) raises it to 1, for one lease that
+[`src/extensions/computeAlwaysCheck.ts`](src/extensions/computeAlwaysCheck.ts) ends by itself.
 
 Each workflow declares only `run` on its worker pool. Its holder can start, inspect and remove its own
 workers through `createBound`, `getBound` and `removeBound`. The installation supplies the pool ID,
@@ -267,6 +273,61 @@ The run waits up to 30 minutes in all. Its last line is one JSON object:
 
 The run succeeds only when `outcome` is `checked`. After a launch that never reached a machine, the task stays
 queued, and the launcher retries it on each wake. It runs once the connection works again.
+
+### Check a machine kept by `always`
+
+Dispatch the pipeline the same way with `compute_mode` set to `warm`:
+
+```sh
+gh workflow run pipeline.yml --repo jive-sh/organization --ref main \
+  -f compute_mode=warm -f compute_head="$(gh api repos/jive-sh/organization/commits/main --jq .sha)" \
+  -f compute_approval=jive-compute-test
+```
+
+It makes every check and gate that `check` makes, deploys nothing, and a push never reaches it. Then
+`ci/compute-warm-task.sh` proves on one droplet that a machine kept by `always` starts with no task waiting, renews
+its session and still takes a task:
+
+1. With the pool idle and no `computeAlwaysCheck` task queued, it calls the internal `computeAlwaysCheck:begin`. In one
+   transaction this raises the workflow's CPU budget to 1 and schedules `computeAlwaysCheck:expire` 45 minutes later.
+   `begin` refuses while another lease is active, while any machine of the pool is starting or running, and while the
+   budget is anything but 0.
+2. The launcher starts a machine with no task waiting. The run waits until it is running, for up to 10 minutes.
+3. About 25 minutes after the machine started, it renews its session, which moves its launch's deadline. The run waits
+   for that, for up to 28 minutes after the start, and requests no task before it.
+4. It requests one task with `requestedBy` set to `<run id>-<attempt>`, which must end `checked` on the same machine,
+   with no other launch.
+5. It calls `computeAlwaysCheck:end` at once, which sets the budget back to 0. The launcher drains the machine and
+   removes it. The run waits until the connector confirms the droplet is gone, for up to 10 minutes, and checks that
+   the pool is idle again.
+
+A run takes about 30 minutes, and stops as soon as the renewal is seen, the task has run and the droplet is gone. It
+holds `main`'s pipeline queue for all of that time: pushes to `main` wait until it ends, and of several pushes in
+that time only the newest deploys afterwards. Start it when nothing is waiting to deploy.
+
+What ends the droplet when the run doesn't finish:
+
+- A failure at any point, an unexpected error included, ends the lease as `failed` at once and still waits for the
+  removal.
+- A cancelled job or a runner that dies leaves the lease to its `expire`: when GitHub cancels a job it signals only the
+  step's own process and then kills the rest, so the script can't end the lease itself. The organization's server runs
+  `expire` 45 minutes after `begin`, without the job or a deploy. It sets the budget to 0, and the launcher drains and
+  removes the machine within about 2 minutes, so the droplet runs for at most about 47 minutes.
+- An `expire` or `end` ends only its own lease, once. A later one changes nothing, the budget included.
+
+The last line is one JSON object:
+- `outcome`: `checked` when every check holds and the run didn't stop early, otherwise `failed`. `stoppedAt` names
+  where it stopped (`begin`, `start`, `renewal`, `task`, `end`, or `interrupted` for an unexpected error),
+  and `failed` lists the checks that did not hold.
+- `checks`: `startedWithNoTask`, `renewed`, `tookTaskAfterRenewal` (the task ran on the kept machine after its renewal),
+  `oneMachine`, `leaseEnded`, `removed` and `poolIdle`.
+- `seconds`: from `begin` until the launch, from the launch until the renewal, from the renewal until the task's
+  step started, on the machine for the step, from the lease's end until the droplet was removed, and in total.
+- `task`, `lease`, `launches`, `removals`, `pool` and `signIn`, as `check` reports them.
+
+An owner may raise `computeAlwaysCheck`'s CPU budget by hand on its workflow page. That keeps one 1-CPU, 1 GiB droplet
+running around the clock until they set the budget back to 0 on the same page. No lease ends it, and `begin` refuses
+to start while it is raised.
 
 ### Upgrade without overlapping launchers
 

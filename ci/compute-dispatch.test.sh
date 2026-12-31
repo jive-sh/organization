@@ -98,30 +98,35 @@ done
   stopped "$(jq -c '.inputs.compute_mode="proof-reserved"' <<<"$paid")"
   readback=$(jq -c '.inputs.compute_mode="readback"' <<<"$paid")
   check=$(jq -c '.inputs.compute_mode="check"' <<<"$paid")
+  warm=$(jq -c '.inputs.compute_mode="warm"' <<<"$paid")
   stopped "$readback" expect-stub
   stopped "$check" expect-stub
+  stopped "$warm" expect-stub
   # Every part of the trusted job's identity stops a check before sign-in.
   for changed in GITHUB_ACTIONS=false GITHUB_REPOSITORY=jive-sh/other GITHUB_REPOSITORY_ID=1 \
     GITHUB_WORKFLOW_REF=jive-sh/organization/.github/workflows/other.yml@refs/heads/main GITHUB_REF=refs/heads/other \
     GITHUB_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb GITHUB_RUN_ID=latest GITHUB_RUN_ATTEMPT=2 RUNNER_ENVIRONMENT=self-hosted \
     JIVE_DEPLOY_ENVIRONMENT=Preview ACTIONS_ID_TOKEN_REQUEST_URL=https://example.com/mock ACTIONS_ID_TOKEN_REQUEST_TOKEN=; do
     stopped "$check" - "$changed"
+    stopped "$warm" - "$changed"
   done
   for changed in '.provider="Gitlab"' '.repository.name="other"' '.sourceBranch="other"' \
     '.sourceCommitSha="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' '.event.type="PULL_REQUEST"'; do
     stopped "$check" - JIVE_PIPELINE_CONTEXT="$(jq -c "$changed" <<<"$context")"
+    stopped "$warm" - JIVE_PIPELINE_CONTEXT="$(jq -c "$changed" <<<"$context")"
   done
   # So does every input but the reviewed head and the test pool.
   for changed in '.compute_head="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' 'del(.compute_head)' '.compute_approval="wrong-pool"' \
     'del(.compute_approval)' '.expected_head="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' '.package="jive-connector-digitalocean"' \
     '.version="0.5.0"' '.compute_task="extra"'; do
     stopped "$(jq -c ".inputs |= ($changed)" <<<"$check")"
+    stopped "$(jq -c ".inputs |= ($changed)" <<<"$warm")"
   done
   # An installed package of another version, under another name or not there at all stops it, whichever of them it is.
   installed=0
   while read -r manifest; do
     cp "$manifest" "$work/installed.json"
-    for dispatched in "$readback" "$check"; do
+    for dispatched in "$readback" "$check" "$warm"; do
       for changed in '.version="0.0.1"' '.name="another"'; do
         jq "$changed" "$work/installed.json" > "$manifest"
         stopped "$dispatched"
@@ -142,6 +147,7 @@ done
     jq "$changed" "$work/package.json" > package.json
     stopped "$readback"
     stopped "$check"
+    stopped "$warm"
   done
   cp "$work/package.json" package.json
   stopped "$readback" expect-stub
@@ -152,10 +158,12 @@ done
   stopped "$check" expect-stub COMPUTE_FIXTURE_KEY="$key"
   [[ $routerOutput == "::add-mask::prod:fiery-rat-314|fixture%25secret" && ! -s $work/summary ]]
 )
-# A push deploys before reading any input, so it never requests a computeCheck task.
-echo '{"inputs":{"compute_mode":"check","compute_head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","compute_approval":"jive-compute-test"}}' > "$GITHUB_EVENT_PATH"
-[[ $(GITHUB_EVENT_NAME=push bash "$router") == normal-deploy && ! -e $COMPUTE_FIXTURE_AUTH_ATTEMPT ]]
-grep -Eq '^ +options: \[normal, readback, check\]$' .github/workflows/pipeline.yml
+# A push deploys before reading any input, so it never requests a computeCheck task or begins a computeAlwaysCheck lease.
+for mode in check warm; do
+  jq -cn --arg mode "$mode" '{inputs:{compute_mode:$mode,compute_head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",compute_approval:"jive-compute-test"}}' > "$GITHUB_EVENT_PATH"
+  [[ $(GITHUB_EVENT_NAME=push bash "$router") == normal-deploy && ! -e $COMPUTE_FIXTURE_AUTH_ATTEMPT ]]
+done
+grep -Eq '^ +options: \[normal, readback, check, warm\]$' .github/workflows/pipeline.yml
 
 # The selected row supplies the raw ID. A sibling on this team blocks even when expired.
 account() { jq -ser --arg id installed -f ci/compute-account.jq; }

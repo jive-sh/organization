@@ -12,6 +12,7 @@ import { SESSION_SYNC_SECRET_VARIABLE } from "jive-abstract-organization/app/ind
 import { computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { compute } from "jive-resource-provider-compute";
 import manifest from "../package.json";
+import * as computeAlwaysCheck from "../dist/convex/computeAlwaysCheck";
 import * as computeLauncher from "../dist/convex/computeLauncher";
 import * as computeProof from "../dist/convex/computeProof";
 import { platformOf } from "../dist/convex/platform";
@@ -98,11 +99,12 @@ export async function fixture({
     ...sessionModules,
     "./app/_generated/api.ts": async () => ({}),
     "./app/computeProof.ts": async () => computeProof,
+    "./app/computeAlwaysCheck.ts": async () => computeAlwaysCheck,
     "./app/workers.ts": async () => workers,
     "./app/workflows.ts": async () => installation,
     "./app/computeLauncher.ts": async () => computeLauncher,
   });
-  for (const name of [workflow, "computeCheck"])
+  for (const name of [workflow, "computeCheck", "computeAlwaysCheck"])
     t.registerComponent(name, platformSchema, {
       "./platform/_generated/api.ts": async () => ({}),
       "./platform/tasks.ts": async () => tasks,
@@ -157,7 +159,7 @@ export async function fixture({
         handler: (_, args) => {
           expect(args.connection).toBe(localConnection);
           expect(args.organization).toBe("jive-sh");
-          expect(["workflow:computeCheck", "workflow:computeMountCheck"]).toContain(args.holder);
+          expect(["workflow:computeCheck", "workflow:computeAlwaysCheck", "workflow:computeMountCheck"]).toContain(args.holder);
           const mounts = args.holder === "workflow:computeMountCheck" && args.grants.length === 2;
           const expected = [
             { resourceType: "worker", permission: "run", instance: pool },

@@ -3,11 +3,11 @@
 set +x
 set -euo pipefail
 pool=jive-compute-test
-# Resolve only the two reviewed references to a single named pool. Never choose by account order.
+# Resolve only the three reviewed references to a single named pool. Never choose by account order.
 connection=$(jq -er --arg pool "$pool" '
   .jive.organization | select(.name == "jive-sh") |
-  [.resources[] | select(.resource == "machines" and (.workflow == "computeCheck" or .workflow == "computeMountCheck"))] as $refs |
-  select(($refs | map(.workflow) | sort) == ["computeCheck","computeMountCheck"] and
+  [.resources[] | select(.resource == "machines" and (.workflow == "computeCheck" or .workflow == "computeAlwaysCheck" or .workflow == "computeMountCheck"))] as $refs |
+  select(($refs | map(.workflow) | sort) == ["computeAlwaysCheck","computeCheck","computeMountCheck"] and
     all($refs[]; .name == "computeCheckWorkers" and .type == "worker" and .provider == "compute")) |
   [.namedResources[] | select(.name == "computeCheckWorkers")] | select(length == 1) | .[0] |
   select(.provider == "compute" and .type == "worker" and .instance == $pool) | .connection |

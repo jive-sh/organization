@@ -20,7 +20,7 @@ case "$mode" in
   normal)
     jq -e 'all(to_entries[]; .key == "compute_mode" or (.value == ""))' <<<"$inputs" >/dev/null
     exec jive-organization cicd deploy ;;
-  readback|check) ;;
+  readback|check|warm) ;;
   *) exit 1 ;;
 esac
 
@@ -109,7 +109,12 @@ verifyProofAttachment >/dev/null
 phase=readback
 export GITHUB_STEP_SUMMARY="$summary"
 bash ci/compute-readback.sh | tee -a "$summary"
-[[ $mode == check ]] || exit 0
-# Only a passing readback reaches the task. A push never gets here: it deploys at the top.
-phase=check
-bash ci/compute-check-task.sh | tee -a "$summary"
+# Only a passing readback reaches a task. A push never gets here: it deploys at the top.
+case "$mode" in
+  check)
+    phase=check
+    bash ci/compute-check-task.sh | tee -a "$summary" ;;
+  warm)
+    phase=warm
+    bash ci/compute-warm-task.sh | tee -a "$summary" ;;
+esac

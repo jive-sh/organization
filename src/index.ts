@@ -21,7 +21,7 @@ import {
 import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
 import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
 import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
-import { computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
+import { computeAlwaysCheck, computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { workflowNames as computeWorkflowNames } from "jive-agentic-workflow-compute-check/workflow-names";
 import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
@@ -230,6 +230,7 @@ export const organizationDefinition = createOrganization({
   connectors: [github, packageRegistryNpm, backendHostConvex, taskBoardJira, cloudflare, computeDigitalOcean, maple],
   workflows: [
     computeCheck,
+    computeAlwaysCheck,
     computeMountCheck,
     withoutStyleJudge(commentAnswering.graph),
     {
