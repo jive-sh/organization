@@ -74,7 +74,13 @@ or the organization runs it (self-hosted), as the organization chose when it was
     workflows than `installed.ts` does, with the hooks that hand a task to a sub-workflow (`startSubWorkflowTasks`,
     `subWorkflowTaskEnded`, `sweepSubWorkflowTasks`) and `emitStepTelemetry`, which emits workflow step wait and
     execution timing metrics fail-open to the organization's connected observability connector (`maple`) under the
-    `workflows` namespace (`jive-abstract-organization` 0.76.0);
+    `workflows` namespace (`jive-abstract-organization` 0.76.0). Each deploy binds all of a workflow's manifest bindings
+    in one internal `bindResources` call (`jive-abstract-organization` 0.96.0, `@jive-sh/workflow-platform` 6.12.0);
+    `bindResource` stays for `computeProof.ts`, which binds the mount check's input alone. An owner's `bind` from the app
+    keeps a pinned resource's immutable id when it binds it again to what it is bound to, and refuses any other binding
+    of a resource whose provider pins a permission it declares. So `skillRefinement.skills` and
+    `dependencyUpdates.repository` are bound in the manifest, and `computeMirrorCheck.mirrors` by its proof through the
+    internal functions, never from the app;
   - its seven connectors, each a dependency in `package.json`, mounted in `convex.config.ts`: `jive-connector-github` as
     `github`, `jive-connector-cloudflare` as `cloudflare`, `jive-connector-maple` as `maple`, and, under the names Jive's
     server used, `packageRegistryNpm`,

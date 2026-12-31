@@ -25,6 +25,7 @@ export const {
   setBudgets,
   provisionResource,
   bindResource,
+  bindResources,
   unbindResource,
   unboundResources,
   resourceRequirements,

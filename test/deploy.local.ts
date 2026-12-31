@@ -53,6 +53,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "setBudgets",
       "provisionResource",
       "bindResource",
+      "bindResources",
       "unbindResource",
       "unboundResources",
       "resourceRequirements",
