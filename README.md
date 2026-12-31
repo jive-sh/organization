@@ -59,13 +59,13 @@ or the organization runs it (self-hosted), as the organization chose when it was
     because Add connector and Add workflow need plain versions in `package.json`. Installed workflows and Convex components use platform 5.8.0.
     Only Judge uses Convex State Machines. The diagram routes `draftAgain` to Draft, `winner` to Install and
     `noWinner` and `failed` to their respective end states. To disable review only, set `maybeReview: Option.none()` on this definition in
-    `src/convex/installedWorkflows.ts` and redeploy with the same platform version. Existing runs can finish and
+    `src/workflows.ts` and redeploy with the same platform version. Existing runs can finish and
     queued items keep their places. Keep the schema installed while earlier decisions remain in retention.
     `installed.ts` lists the workflows' names only, each package's from its `<package>/workflow-names`, a module that
     imports nothing, and `convex.config.ts` installs the workflow platform's component once for each name. Convex
     evaluates that config within one second on every push, so it loads none of the workflows' code
-    (jive-abstract-organization 0.23.0). `installedWorkflows.ts` holds the
-    definitions, which only the modules that run workflows import (`workflows.ts`, `workflowView.ts` and
+    (jive-abstract-organization 0.23.0). `installedWorkflows.ts` imports the
+    definitions from `src/workflows.ts`, the list `src/index.ts` declares; only the modules that run workflows import it (`workflows.ts`, `workflowView.ts` and
     `computeLauncher.ts`). `workflows.ts` is the module jive-abstract-organization generates, with Skill refinement's
     version hold as `registerOne` and `bindResource` kept, and makes the functions over them, refusing definitions that name other
     workflows than `installed.ts` does, with the hooks that hand a task to a sub-workflow (`startSubWorkflowTasks`,

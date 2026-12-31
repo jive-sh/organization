@@ -21,12 +21,11 @@ export const dependencyUpdatesEventMapperConfig = {
 } as const;
 
 /**
- * The definitions of the workflows `installed.ts` names, each from its package's `<package>/workflows`, which loads every
- * step's code. Only the modules that run workflows import this list (`workflows.ts`, `workflowView.ts` and
- * `computeLauncher.ts`), never `convex.config.ts`, which installs the workflows' components by their names alone.
- * `workflows.ts` refuses definitions naming other workflows than `installed.ts` does. The compute check proves the
- * compute path: its step runs on a machine the platform starts. Comment answering answers the comments members leave on
- * the workflows' diagrams (`comments.ts`).
+ * The workflows this organization installs, as they run: `src/index.ts` declares this list, and the generated
+ * `installedWorkflows` module imports it, so the changes made here survive into Convex. Each comes from its package's
+ * `<package>/workflows`, which loads every step's code. The compute check proves the compute path: its step runs on a
+ * machine the platform starts. Comment answering answers the comments members leave on the workflows' diagrams
+ * (`extensions/comments.ts`).
  */
 export const workflows = [
   computeCheck,

@@ -31,12 +31,13 @@ import {
 } from "jive-abstract-organization/app/index.js";
 import * as httpModule from "../dist/convex/http";
 import { organization, workerModelResources } from "../dist/convex/installed";
-import { dependencyUpdatesEventMapperConfig, workflows as installedWorkflows } from "../dist/convex/installedWorkflows";
+import { workflows as installedWorkflows } from "../dist/convex/installedWorkflows";
 import schema from "../dist/convex/schema";
 import * as teamsModule from "../dist/convex/teams";
 import * as workersModule from "../dist/convex/workers";
 import * as workflowsModule from "../dist/convex/workflows";
 import { edgeRepo, jiveEdgeDeployment, organizationDefinition, packageIndexRepo, repositoryDeployGrants, workflowResourceGrants } from "../src/index";
+import { dependencyUpdatesEventMapperConfig } from "../src/workflows";
 import { sessionModules } from "./sessions";
 
 const fakeConnectorTables = {

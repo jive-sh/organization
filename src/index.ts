@@ -18,10 +18,6 @@ import {
   resourceGroup,
   resourceProvider,
 } from "jive-abstract-organization";
-import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
-import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
-import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
-import { computeAlwaysCheck, computeCheck, computeMirrorCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { workflowNames as computeWorkflowNames } from "jive-agentic-workflow-compute-check/workflow-names";
 import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
@@ -40,6 +36,7 @@ import { observability } from "jive-resource-provider-observability";
 import { staticSiteHost } from "jive-resource-provider-static-site-host";
 import manifest from "../package.json";
 import { computeScope } from "./extensions/computeScope";
+import { workflows } from "./workflows";
 export {
   repositoryDeployGrants,
   workflowResourceGrants,
@@ -236,20 +233,7 @@ export const organizationDefinition = createOrganization({
   ...ORGANIZATION_DEFAULTS,
   name: manifest.jive.organization.name,
   connectors: [github, packageRegistryNpm, backendHostConvex, taskBoardJira, cloudflare, computeDigitalOcean, maple],
-  workflows: [
-    computeCheck,
-    computeAlwaysCheck,
-    computeMountCheck,
-    computeMirrorCheck,
-    withoutStyleJudge(commentAnswering.graph),
-    {
-      ...skillRefinement,
-      maybeReview: Option.some({ step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" }),
-    },
-    commandDocMaintenance,
-    commandDocMaintenanceHourly,
-    dependencyUpdates,
-  ],
+  workflows,
   resources: [
     jiveShOrganization,
     coreRepositories,
@@ -303,7 +287,7 @@ export const organizationDefinition = createOrganization({
     ...ORGANIZATION_EXTENSIONS_DEFAULTS,
     directory: "src/extensions",
     maybeExtraTablesModule: Option.some("./extraTables"),
-    overrideModules: ["installedWorkflows", "workflows", "workers", "computeLauncher", "dependencies", "teams"],
+    overrideModules: ["workflows", "workers", "computeLauncher", "dependencies", "teams"],
   }),
 });
 
