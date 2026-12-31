@@ -16,6 +16,11 @@ or the organization runs it (self-hosted), as the organization chose when it was
   - `computeCheck` and `computeMountCheck` from `jive-agentic-workflow-compute-check`. The first checks a
     platform-started worker and the file store, and keeps its machine warm for 120 seconds after each task. The
     second tests a read-only mount when explicitly bound.
+  - `computeMirrorCheck` from the same package (0.10.0), the proof that machines share a volume of git mirrors
+    ([jive-sh/workflow-platform#60](https://github.com/jive-sh/workflow-platform/issues/60)). Its machines run on the same
+    `jive-compute-test` pool. Its CPU budget is 0, so it starts no machine. Its `mirrors` volume and its `source`
+    repository are both unbound until the proof is approved: `source` is then bound to `jive-sh/workflow-platform`, and the
+    proof's own run creates, binds and removes the volume.
   - `commentAnswering` from
     `jive-agentic-workflow-comment-answering`, which answers the comments members leave on the elements of its
     workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member

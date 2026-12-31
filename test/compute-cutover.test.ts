@@ -180,6 +180,7 @@ test("normal requests still launch without storage after a lost proof submission
     ["computeCheck", "machines"],
     ["computeAlwaysCheck", "machines"],
     [workflow, "machines"],
+    ["computeMirrorCheck", "machines"],
   ]);
   expect(manifest.jive.organization.namedResources.some((entry) => String(entry.type) === "filesystem")).toBe(false);
   await t.mutation(component.workflows.register, registration);
@@ -199,6 +200,7 @@ test("normal requests still launch without storage after a lost proof submission
     { workflow: "computeCheck", resource: "machines", instance: pool },
     { workflow: "computeAlwaysCheck", resource: "machines", instance: pool },
     { workflow, resource: "machines", instance: pool },
+    { workflow: "computeMirrorCheck", resource: "machines", instance: pool },
   ]);
   await t.mutation(normal.workflows.register, { ...registration, graph: computeCheck.graph });
   const request = { workflow: "computeCheck", event: "request", fields: {} };

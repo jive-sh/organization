@@ -21,7 +21,7 @@ import {
 import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
 import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
 import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
-import { computeAlwaysCheck, computeCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
+import { computeAlwaysCheck, computeCheck, computeMirrorCheck, computeMountCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { workflowNames as computeWorkflowNames } from "jive-agentic-workflow-compute-check/workflow-names";
 import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
@@ -232,6 +232,7 @@ export const organizationDefinition = createOrganization({
     computeCheck,
     computeAlwaysCheck,
     computeMountCheck,
+    computeMirrorCheck,
     withoutStyleJudge(commentAnswering.graph),
     {
       ...skillRefinement,

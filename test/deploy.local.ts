@@ -71,6 +71,8 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "spendingLimit",
       "recordSpendingReading",
       "take",
+      "waiting",
+      "reportModels",
       "complete",
       "findTasks",
       "prune",

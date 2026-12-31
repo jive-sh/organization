@@ -104,7 +104,7 @@ export async function fixture({
     "./app/workflows.ts": async () => installation,
     "./app/computeLauncher.ts": async () => computeLauncher,
   });
-  for (const name of [workflow, "computeCheck", "computeAlwaysCheck"])
+  for (const name of [workflow, "computeCheck", "computeAlwaysCheck", "computeMirrorCheck"])
     t.registerComponent(name, platformSchema, {
       "./platform/_generated/api.ts": async () => ({}),
       "./platform/tasks.ts": async () => tasks,
@@ -159,7 +159,7 @@ export async function fixture({
         handler: (_, args) => {
           expect(args.connection).toBe(localConnection);
           expect(args.organization).toBe("jive-sh");
-          expect(["workflow:computeCheck", "workflow:computeAlwaysCheck", "workflow:computeMountCheck"]).toContain(args.holder);
+          expect(["workflow:computeCheck", "workflow:computeAlwaysCheck", "workflow:computeMountCheck", "workflow:computeMirrorCheck"]).toContain(args.holder);
           const mounts = args.holder === "workflow:computeMountCheck" && args.grants.length === 2;
           const expected = [
             { resourceType: "worker", permission: "run", instance: pool },

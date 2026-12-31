@@ -48,6 +48,8 @@ export const access: WorkerAccessInput = {
     task: internalReference<"query">("workflows:task"),
     maybeCallResource: Option.some(internalReference<"action">("computeProof:callResource")),
     maybeWithdrawTask: Option.some(internalReference<"mutation">("workers:withdrawTask")),
+    maybeWaiting: Option.some(internalReference<"query">("workflows:waiting")),
+    maybeReportModels: Option.some(internalReference<"mutation">("workflows:reportModels")),
   },
 };
 
@@ -62,6 +64,8 @@ export const withdrawTask = internalMutation({
 
 export const {
   take,
+  waiting,
+  reportModels,
   complete,
   fail,
   heartbeat,

@@ -44,6 +44,8 @@ export const {
   recordSpendingReading,
   timerTurnDue,
   take,
+  waiting,
+  reportModels,
   complete,
   findTasks,
   prune,
