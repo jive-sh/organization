@@ -18,18 +18,34 @@ for workflow in computeCheck computeMountCheck; do
       )' >/dev/null
 done
 unset bindings
-app=$(convex computeLauncher:releaseReadback '{}')
-if jq -e '.scheduled == false' <<<"$app" >/dev/null; then
-  schedule=$(readComputeTable computeSchedules | jq -ce '
-    [.[] | select(.module == "computeLauncher")] | select(length == 1) | .[0] |
-    {job,generation} | select(all(.[]; type == "string" and length > 0))')
-  observation=$(convexCli data _scheduled_functions --limit 100 --format jsonArray |
-    jq -sce --argjson schedule "$schedule" '
-      if length == 0 then [] else select(length == 1 and (.[0] | type == "array")) | .[0] end' |
-    jq -ce --argjson schedule "$schedule" -f ci/compute-wake.jq)
-  app=$(jq -ce --argjson observed "$observation" '
-    .scheduled = $observed.verified | .schedulerReadback = $observed' <<<"$app")
-fi
+# The launcher's readback, and, when it doesn't say the wake is scheduled, the scheduler row and the job it names. These
+# are three reads, and the wake replaces its job each minute: a row read just before the wake ran names the job that has
+# just succeeded, while its successor is already pending.
+readApp() {
+  local app schedule observation
+  app=$(convex computeLauncher:releaseReadback '{}') || return 1
+  if jq -e '.scheduled == false' <<<"$app" >/dev/null; then
+    schedule=$(readComputeTable computeSchedules | jq -ce '
+      [.[] | select(.module == "computeLauncher")] | select(length == 1) | .[0] |
+      {job,generation} | select(all(.[]; type == "string" and length > 0))') || return 1
+    observation=$(convexCli data _scheduled_functions --limit 100 --format jsonArray |
+      jq -sce --argjson schedule "$schedule" '
+        if length == 0 then [] else select(length == 1 and (.[0] | type == "array")) | .[0] end' |
+      jq -ce --argjson schedule "$schedule" -f ci/compute-wake.jq) || return 1
+    app=$(jq -ce --argjson observed "$observation" '
+      .scheduled = $observed.verified | .schedulerReadback = $observed' <<<"$app") || return 1
+  fi
+  printf '%s\n' "$app"
+}
+# A job that has already succeeded was replaced as the reads went on: read all three again, at most 3 times. Any other
+# state of the job (failed, canceled, absent, or another name or generation) fails at once.
+app=$(readApp)
+for reread in 1 2 3; do
+  jq -e '.scheduled == false and .schedulerReadback.state == "success" and .schedulerReadback.nameMatches and
+    .schedulerReadback.generationMatches' <<<"$app" >/dev/null || break
+  app=$(readApp)
+done
+unset reread
 roster=$(convex --component computeDigitalOcean connection:forOrganization '{"organization":"jive-sh"}')
 grants=$(readComputeTable grants --component computeDigitalOcean)
 provider=$(jq -nce --arg id "${connection#*:}" --arg account "$COMPUTE_CHECK_ACCOUNT" \
