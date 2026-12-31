@@ -17,17 +17,22 @@ const CICD_VARIABLE_MATCH = 'ci_step_duration_count{service_name="cicd"}';
 const CICD_FILTER_BASE =
   'service_name="cicd", repository=~"$repository", abstraction=~"$abstraction", step=~"$step", job=~"$job", ref_category=~"$ref_category"';
 const CICD_FILTER_WITH_OUTCOME = `${CICD_FILTER_BASE}, outcome=~"$outcome"`;
+const CICD_PARENT_HOOK_FILTER = `${CICD_FILTER_WITH_OUTCOME}, step!~".*:.*"`;
+const CICD_SUBSTEP_FILTER = `${CICD_FILTER_WITH_OUTCOME}, step=~".*:.*"`;
+const CICD_PARENT_HOOK_FAILURE_BASE = `${CICD_FILTER_BASE}, step!~".*:.*"`;
 
-// Additive totals over `$__interval` sum cleanly across buckets in Maple's `hbar` breakdown fallback
-// while `jive-connector-maple@0.4.2` omits `display_type` on PromQL widgets; non-additive averages and
-// failure rates use `line` panels so Maple never sums ratios across buckets.
-const ciTotalDurationBy = (groupBy: string): string => `sum by (${groupBy}) (sum_over_time(ci_step_duration_sum{${CICD_FILTER_WITH_OUTCOME}}[$__interval]))`;
+// Explicit `displayType: "hbar"` instructs Maple's `promqlRowsForDisplay` to return one `{ name, value }` row
+// per series using the end-of-range point (`lastValue`) instead of wide timeseries rows that `HbarChart` sums
+// across time buckets. Parent hooks (`step!~".*:.*"`) and sub-steps (`step=~".*:.*"`) are queried separately so
+// parent hook durations and sub-step durations are never double-counted.
+const ciP95DurationBy = (groupBy: string, filter: string): string =>
+  `histogram_quantile(0.95, sum by (le, ${groupBy}) (sum_over_time(ci_step_duration_bucket{${filter}}[$__range])))`;
 
-const ciAvgDurationBy = (groupBy: string, window: string): string =>
-  `sum by (${groupBy}) (sum_over_time(ci_step_duration_sum{${CICD_FILTER_WITH_OUTCOME}}[${window}])) / sum by (${groupBy}) (sum_over_time(ci_step_duration_count{${CICD_FILTER_WITH_OUTCOME}}[${window}]))`;
+const ciAvgDurationBy = (groupBy: string, filter: string, window: string): string =>
+  `sum by (${groupBy}) (sum_over_time(ci_step_duration_sum{${filter}}[${window}])) / sum by (${groupBy}) (sum_over_time(ci_step_duration_count{${filter}}[${window}]))`;
 
-const ciFailureRateBy = (groupBy: string): string =>
-  `100 * sum by (${groupBy}) (sum_over_time(ci_step_runs{${CICD_FILTER_BASE}, outcome="failure"}[$__range])) / sum by (${groupBy}) (sum_over_time(ci_step_runs{${CICD_FILTER_BASE}}[$__range]))`;
+const ciFailureRateBy = (groupBy: string, filterBase: string): string =>
+  `100 * sum by (${groupBy}) (sum_over_time(ci_step_runs{${filterBase}, outcome="failure"}[$__range])) / sum by (${groupBy}) (sum_over_time(ci_step_runs{${filterBase}}[$__range]))`;
 
 const WORKFLOW_VARIABLE_MATCH = 'workflow_step_duration_count{service_name="workflows"}';
 const WORKFLOW_FILTER = 'service_name="workflows", workflow=~"$workflow", step_id=~"$step_id"';
@@ -93,12 +98,14 @@ export function cicdDashboardVariables(): Array<DashboardVariable> {
 }
 
 type CicdWidgetId =
-  | "ci-total-time-by-step"
-  | "ci-total-time-by-repo"
-  | "ci-step-duration-over-time"
-  | "ci-avg-duration-by-step"
+  | "ci-p95-duration-by-hook"
+  | "ci-avg-duration-by-hook"
+  | "ci-p95-duration-by-substep"
+  | "ci-avg-duration-by-substep"
+  | "ci-p95-duration-by-repo"
   | "ci-avg-duration-by-repo"
   | "ci-avg-duration-by-abstraction"
+  | "ci-step-duration-over-time"
   | "ci-step-runs-by-outcome"
   | "ci-failure-rate-by-step"
   | "ci-failure-rate-by-repo";
@@ -113,112 +120,145 @@ type CicdWidgetDefinition = Omit<DashboardWidget, "sectionId" | "tabId" | "layou
 
 const CICD_WIDGET_DEFINITIONS: ReadonlyArray<CicdWidgetDefinition> = [
   {
-    id: "ci-total-time-by-step",
-    title: "Time by Step",
-    description: "Total CI wall-clock time spent per step across the selected range.",
+    id: "ci-p95-duration-by-hook",
+    title: "Hook p95 Duration by Step",
+    description: "Per-run p95 duration of top-level CI hooks across the selected range (excludes hook:substep rows to avoid double-counting).",
     panelType: "hbar",
     unit: "duration_ms",
     query: {
       kind: "promql",
-      query: ciTotalDurationBy("step"),
+      query: ciP95DurationBy("step", CICD_PARENT_HOOK_FILTER),
       legendFormat: "{{step}}",
+      displayType: "hbar",
     },
   },
   {
-    id: "ci-total-time-by-repo",
-    title: "Time by Repo",
-    description: "Total CI wall-clock time spent per repository across the selected range.",
+    id: "ci-avg-duration-by-hook",
+    title: "Hook Avg Duration by Step",
+    description: "Per-run average duration of top-level CI hooks across the selected range (excludes hook:substep rows to avoid double-counting).",
     panelType: "hbar",
     unit: "duration_ms",
     query: {
       kind: "promql",
-      query: ciTotalDurationBy("repository"),
+      query: ciAvgDurationBy("step", CICD_PARENT_HOOK_FILTER, "$__range"),
+      legendFormat: "{{step}}",
+      displayType: "hbar",
+    },
+  },
+  {
+    id: "ci-p95-duration-by-substep",
+    title: "Sub-step p95 Duration",
+    description: "Per-run p95 duration of granular CI sub-steps across the selected range (hook:substep rows only, separate from parent hooks).",
+    panelType: "hbar",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciP95DurationBy("step", CICD_SUBSTEP_FILTER),
+      legendFormat: "{{step}}",
+      displayType: "hbar",
+    },
+  },
+  {
+    id: "ci-avg-duration-by-substep",
+    title: "Sub-step Avg Duration",
+    description: "Per-run average duration of granular CI sub-steps across the selected range (hook:substep rows only, separate from parent hooks).",
+    panelType: "hbar",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciAvgDurationBy("step", CICD_SUBSTEP_FILTER, "$__range"),
+      legendFormat: "{{step}}",
+      displayType: "hbar",
+    },
+  },
+  {
+    id: "ci-p95-duration-by-repo",
+    title: "Hook p95 by Repo",
+    description: "Per-run p95 top-level CI hook duration by repository across the selected range (excludes sub-steps to avoid double-counting).",
+    panelType: "hbar",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciP95DurationBy("repository", CICD_PARENT_HOOK_FILTER),
       legendFormat: "{{repository}}",
-    },
-  },
-  {
-    id: "ci-step-duration-over-time",
-    title: "Duration Over Time",
-    description: "Average CI step duration per interval to spot regressions and optimization wins.",
-    panelType: "line",
-    unit: "duration_ms",
-    query: {
-      kind: "promql",
-      query: ciAvgDurationBy("step", "$__rate_interval"),
-      legendFormat: "{{step}}",
-    },
-  },
-  {
-    id: "ci-avg-duration-by-step",
-    title: "Avg by Step",
-    description: "Rolling-window average CI step duration across the selected range.",
-    panelType: "line",
-    unit: "duration_ms",
-    query: {
-      kind: "promql",
-      query: ciAvgDurationBy("step", "$__range"),
-      legendFormat: "{{step}}",
+      displayType: "hbar",
     },
   },
   {
     id: "ci-avg-duration-by-repo",
-    title: "Avg by Repo",
-    description: "Rolling-window average CI step duration by repository.",
-    panelType: "line",
+    title: "Hook Avg by Repo",
+    description: "Per-run average top-level CI hook duration by repository across the selected range (excludes sub-steps to avoid double-counting).",
+    panelType: "hbar",
     unit: "duration_ms",
     query: {
       kind: "promql",
-      query: ciAvgDurationBy("repository", "$__range"),
+      query: ciAvgDurationBy("repository", CICD_PARENT_HOOK_FILTER, "$__range"),
       legendFormat: "{{repository}}",
+      displayType: "hbar",
     },
   },
   {
     id: "ci-avg-duration-by-abstraction",
-    title: "Avg by Abstraction",
-    description: "Rolling-window average CI step duration by Jive abstraction.",
+    title: "Hook Avg by Abstraction",
+    description: "Per-run average top-level CI hook duration by Jive abstraction across the selected range (excludes sub-steps to avoid double-counting).",
+    panelType: "hbar",
+    unit: "duration_ms",
+    query: {
+      kind: "promql",
+      query: ciAvgDurationBy("abstraction", CICD_PARENT_HOOK_FILTER, "$__range"),
+      legendFormat: "{{abstraction}}",
+      displayType: "hbar",
+    },
+  },
+  {
+    id: "ci-step-duration-over-time",
+    title: "Hook Avg Duration Over Time",
+    description: "Per-interval average top-level CI hook duration over time to spot regressions and optimization wins (excludes sub-steps).",
     panelType: "line",
     unit: "duration_ms",
     query: {
       kind: "promql",
-      query: ciAvgDurationBy("abstraction", "$__range"),
-      legendFormat: "{{abstraction}}",
+      query: ciAvgDurationBy("step", CICD_PARENT_HOOK_FILTER, "$__rate_interval"),
+      legendFormat: "{{step}}",
     },
   },
   {
     id: "ci-step-runs-by-outcome",
-    title: "Runs by Outcome",
-    description: "CI step run counts by step and outcome.",
+    title: "Hook Runs by Outcome",
+    description: "Top-level CI hook run counts by step and outcome (excludes sub-steps to avoid double-counting runs).",
     panelType: "bar",
     stacked: true,
     unit: "number",
     query: {
       kind: "promql",
-      query: `sum by (step, outcome) (sum_over_time(ci_step_runs{${CICD_FILTER_WITH_OUTCOME}}[$__interval]))`,
+      query: `sum by (step, outcome) (sum_over_time(ci_step_runs{${CICD_PARENT_HOOK_FILTER}}[$__interval]))`,
       legendFormat: "{{step}} · {{outcome}}",
     },
   },
   {
     id: "ci-failure-rate-by-step",
     title: "Failures by Step",
-    description: "Rolling-window failure rate by step.",
-    panelType: "line",
+    description: "Failure rate by step across the selected range (all hooks and sub-steps; narrow with $step).",
+    panelType: "hbar",
     unit: "percent_100",
     query: {
       kind: "promql",
-      query: ciFailureRateBy("step"),
+      query: ciFailureRateBy("step", CICD_FILTER_BASE),
       legendFormat: "{{step}}",
+      displayType: "hbar",
     },
   },
   {
     id: "ci-failure-rate-by-repo",
-    title: "Failures by Repo",
-    description: "Rolling-window failure rate by repository.",
-    panelType: "line",
+    title: "Hook Failures by Repo",
+    description: "Top-level CI hook failure rate by repository across the selected range (excludes sub-steps).",
+    panelType: "hbar",
     unit: "percent_100",
     query: {
       kind: "promql",
-      query: ciFailureRateBy("repository"),
+      query: ciFailureRateBy("repository", CICD_PARENT_HOOK_FAILURE_BASE),
       legendFormat: "{{repository}}",
+      displayType: "hbar",
     },
   },
 ];
@@ -238,15 +278,18 @@ function placeCicdWidgets(placements: Readonly<Record<CicdWidgetId, CicdWidgetPl
 /**
  * Dedicated Maple dashboard specification for CI/CD pipeline optimization by step (`namespace: "cicd"`).
  *
- * Uses live-verified `service_name="cicd"` selectors over `ci.step.duration` (`_sum` / `_count`) and
- * `ci.step.runs`, reusing the single-source-of-truth CI/CD variables and widget definitions shared with
+ * Uses live-verified `service_name="cicd"` selectors over `ci.step.duration` (`_bucket` / `_sum` / `_count`)
+ * and `ci.step.runs`, separating top-level parent hooks (`step!~".*:.*"`) from granular sub-steps
+ * (`step=~".*:.*"`) and setting `displayType: "hbar"` on per-run p95, average, and failure-rate bar panels.
+ * Reuses the single-source-of-truth CI/CD variables and widget definitions shared with
  * `jiveObservabilityDashboardSpec`.
  */
 export function cicdPipelineDashboardSpec(): DashboardSpec {
   return {
     namespace: CICD_DASHBOARD_NAMESPACE,
     name: "CI/CD Pipeline Metrics by Step",
-    description: "CI/CD wall-clock time, average step durations, run counts, and failure rates across steps, repositories, and abstractions.",
+    description:
+      "Per-run CI/CD p95 and average durations (parent hooks separated from sub-steps), run counts, and failure rates across steps, repos, and abstractions.",
     tags: [CICD_PIPELINE_DASHBOARD_TAG],
     timeRange: { type: "relative", value: "24h" },
     refreshIntervalSeconds: 60,
@@ -268,12 +311,14 @@ export function cicdPipelineDashboardSpec(): DashboardSpec {
       },
     ],
     widgets: placeCicdWidgets({
-      "ci-total-time-by-step": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 0, w: 6, h: 6 } },
-      "ci-total-time-by-repo": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 6, y: 0, w: 6, h: 6 } },
-      "ci-step-duration-over-time": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 6, w: 12, h: 6 } },
-      "ci-avg-duration-by-step": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 12, w: 4, h: 6 } },
+      "ci-p95-duration-by-hook": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 0, w: 6, h: 6 } },
+      "ci-avg-duration-by-hook": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 6, y: 0, w: 6, h: 6 } },
+      "ci-p95-duration-by-substep": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 6, w: 6, h: 6 } },
+      "ci-avg-duration-by-substep": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 6, y: 6, w: 6, h: 6 } },
+      "ci-p95-duration-by-repo": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 12, w: 4, h: 6 } },
       "ci-avg-duration-by-repo": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 4, y: 12, w: 4, h: 6 } },
       "ci-avg-duration-by-abstraction": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 8, y: 12, w: 4, h: 6 } },
+      "ci-step-duration-over-time": { sectionId: "sec-ci-duration", tabId: "tab-ci-duration", layout: { x: 0, y: 18, w: 12, h: 6 } },
       "ci-step-runs-by-outcome": { sectionId: "sec-ci-reliability", tabId: "tab-ci-reliability", layout: { x: 0, y: 0, w: 12, h: 6 } },
       "ci-failure-rate-by-step": { sectionId: "sec-ci-reliability", tabId: "tab-ci-reliability", layout: { x: 0, y: 6, w: 6, h: 6 } },
       "ci-failure-rate-by-repo": { sectionId: "sec-ci-reliability", tabId: "tab-ci-reliability", layout: { x: 6, y: 6, w: 6, h: 6 } },
@@ -288,7 +333,8 @@ export function cicdPipelineDashboardSpec(): DashboardSpec {
  * 1. Convex Deployment Metrics (Stream 1, namespace = org): `jive.convex.<metric>.monthly_total`,
  *    `interval_delta`, and `rate_per_hour` grouped by `deployment` (`project`, `organization`, `environment`).
  * 2. CI Pipeline Metrics (Stream 2, namespace = `cicd`): shared single-source-of-truth widgets over
- *    `ci.step.duration` (`_sum`/`_count`) and `ci.step.runs` scoped with `service_name="cicd"`.
+ *    `ci.step.duration` (`_bucket`/`_sum`/`_count`) and `ci.step.runs` scoped with `service_name="cicd"`,
+ *    separating parent hooks from sub-steps.
  * 3. Workflow Step Timings (Stream 3, namespace = `workflows`): `workflow.step.wait_duration` (by `wait_kind`:
  *    `queue`, `retry`, `input`) and `workflow.step.duration` histograms (ms) scoped with `service_name="workflows"`
  *    by `workflow` and `step_id`.
@@ -516,12 +562,14 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
 
       // Section 2: Shared CI/CD Pipeline Metrics (Stream 2, namespace = cicd)
       ...placeCicdWidgets({
-        "ci-total-time-by-step": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 0, w: 6, h: 6 } },
-        "ci-total-time-by-repo": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 6, y: 0, w: 6, h: 6 } },
-        "ci-step-duration-over-time": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 6, w: 12, h: 6 } },
-        "ci-avg-duration-by-step": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 12, w: 4, h: 6 } },
+        "ci-p95-duration-by-hook": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 0, w: 6, h: 6 } },
+        "ci-avg-duration-by-hook": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 6, y: 0, w: 6, h: 6 } },
+        "ci-p95-duration-by-substep": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 6, w: 6, h: 6 } },
+        "ci-avg-duration-by-substep": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 6, y: 6, w: 6, h: 6 } },
+        "ci-p95-duration-by-repo": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 12, w: 4, h: 6 } },
         "ci-avg-duration-by-repo": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 4, y: 12, w: 4, h: 6 } },
         "ci-avg-duration-by-abstraction": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 8, y: 12, w: 4, h: 6 } },
+        "ci-step-duration-over-time": { sectionId: "sec-ci", tabId: "tab-ci-step", layout: { x: 0, y: 18, w: 12, h: 6 } },
         "ci-step-runs-by-outcome": { sectionId: "sec-ci", tabId: "tab-ci-repo", layout: { x: 0, y: 0, w: 12, h: 6 } },
         "ci-failure-rate-by-step": { sectionId: "sec-ci", tabId: "tab-ci-repo", layout: { x: 0, y: 6, w: 6, h: 6 } },
         "ci-failure-rate-by-repo": { sectionId: "sec-ci", tabId: "tab-ci-repo", layout: { x: 6, y: 6, w: 6, h: 6 } },
@@ -577,9 +625,9 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
       },
       {
         id: "workflow-step-duration-breakdown",
-        title: "Workflow Step Rolling Avg Execution Time (ms) by Workflow & Step ID",
-        description: "Rolling-window average active execution duration across the selected range by workflow and step_id.",
-        panelType: "line",
+        title: "Workflow Step Ranked Avg Execution Time (ms) by Workflow & Step ID",
+        description: "Per-run average active execution duration across the selected range by workflow and step_id.",
+        panelType: "hbar",
         unit: "duration_ms",
         sectionId: "sec-workflow",
         tabId: "tab-wf-exec",
@@ -588,6 +636,7 @@ export function jiveObservabilityDashboardSpec(namespace: string): DashboardSpec
           kind: "promql",
           query: workflowAvgDuration("$__range"),
           legendFormat: "{{workflow}} · {{step_id}}",
+          displayType: "hbar",
         },
       },
     ],

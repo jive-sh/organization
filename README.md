@@ -132,8 +132,12 @@ or the organization runs it (self-hosted), as the organization chose when it was
     idempotently creates or updates the declared Maple dashboards via `maple`'s `dashboards` resource — the dedicated
     **CI/CD Pipeline Metrics by Step** dashboard (`namespace: "cicd"`, key `cicd-pipeline-metrics`) and the organization
     **Jive Observability** dashboard (`namespace: "jive-sh"`, key `jive-observability`), sharing one single-source-of-truth
-    CI/CD widget and variable definition and using `service_name="workflows"` average-duration `line` queries over
-    `workflow.step.wait_duration` and `workflow.step.duration` for Workflow Step Timings. Each synced dashboard tracks
+    CI/CD widget and variable definition. CI/CD duration panels report per-run p95 (`histogram_quantile(0.95, ...)` over
+    `sum_over_time(ci_step_duration_bucket[...])`) and average (`_sum / _count`) durations with explicit
+    `displayType: "hbar"` so Maple renders one end-of-range value per series without summing time buckets, and separate
+    top-level parent hooks (`step!~".*:.*"`) from granular sub-steps (`step=~".*:.*"`) to prevent double-counting.
+    Workflow Step Timings use `service_name="workflows"` average-duration queries over `workflow.step.wait_duration` and
+    `workflow.step.duration` (with `displayType: "hbar"` on the ranked breakdown panel). Each synced dashboard tracks
     `dashboardId`, `immutableId`, `version`, `url`, `specHash`, and `syncedAt` in `observabilityDashboards` (`by_key`),
     skips Maple API calls whenever `specHash` is unchanged, and fails open if `observability.dashboard` is not yet
     enabled on the connection. In `src/index.ts`, `observabilityDashboards` (`dashboard`, `*`) grants `read` and `write`

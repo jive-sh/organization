@@ -392,7 +392,7 @@ describe("convexTelemetryModel (pure metric mapping & delta calculation)", () =>
     expect(Option.map(Option.fromUndefinedOr(cicdSpec.variables), (variables) => variables.map((variable) => variable.name))).toEqual(
       Option.some(["repository", "abstraction", "step", "job", "outcome", "ref_category"]),
     );
-    expect(cicdSpec.widgets).toHaveLength(9);
+    expect(cicdSpec.widgets).toHaveLength(11);
 
     expect(overviewSpec.namespace).toBe("jive-sh");
     expect(Option.getOrElse(Option.fromUndefinedOr(overviewSpec.tags), () => [])).toContain(JIVE_OBSERVABILITY_DASHBOARD_TAG);
@@ -426,18 +426,37 @@ describe("convexTelemetryModel (pure metric mapping & delta calculation)", () =>
       }
     }
 
+    const p95Ids = new Set(["ci-p95-duration-by-hook", "ci-p95-duration-by-substep", "ci-p95-duration-by-repo"]);
+    const substepIds = new Set(["ci-p95-duration-by-substep", "ci-avg-duration-by-substep"]);
+    const allStepIds = new Set(["ci-failure-rate-by-step"]);
     for (const widget of cicdSpec.widgets) {
       expect(widget.query.kind).toBe("promql");
       expect(allowedUnits.has(Option.getOrElse(Option.fromUndefinedOr(widget.unit), () => ""))).toBe(true);
+      expect(widget.id).not.toContain("total-time");
       if (widget.query.kind === "promql") {
         const expr = widget.query.query;
         expect(expr).toContain('service_name="cicd"');
         expect(expr).not.toContain('job=~"cicd');
         expect(expr).not.toContain("ci_job_duration");
-        expect(expr).not.toContain("histogram_quantile");
-        // Non-additive ratios (averages and failure rates) must not use `hbar` while jive-connector-maple omits display_type.
-        if (expr.includes("/")) {
-          expect(widget.panelType).not.toBe("hbar");
+        // Every hbar PromQL panel must carry explicit displayType: "hbar" so Maple emits one per-series row (lastValue) instead of summing time buckets.
+        if (widget.panelType === "hbar") {
+          expect(Option.fromUndefinedOr(widget.query.displayType)).toEqual(Option.some("hbar"));
+          expect(expr).toContain("[$__range]");
+        }
+        // Per-run p95 panels use histogram_quantile(0.95, ...) over sum_over_time(ci_step_duration_bucket[...]); avg/failure panels use ratios.
+        if (p95Ids.has(widget.id)) {
+          expect(expr).toContain("histogram_quantile(0.95,");
+          expect(expr).toContain("ci_step_duration_bucket");
+        } else {
+          expect(expr).not.toContain("histogram_quantile");
+        }
+        // Parent hooks (step!~".*:.*") and sub-steps (step=~".*:.*") are separated so parent hooks and sub-steps are never double-counted.
+        if (substepIds.has(widget.id)) {
+          expect(expr).toContain('step=~".*:.*"');
+          expect(expr).not.toContain('step!~".*:.*"');
+        } else if (!allStepIds.has(widget.id)) {
+          expect(expr).toContain('step!~".*:.*"');
+          expect(expr).not.toContain('step=~".*:.*"');
         }
         // Every non-builtin `$var` referenced by the query is declared in the dashboard's variables.
         for (const match of expr.matchAll(/\$([a-z][a-z0-9_]*)/g)) {
@@ -457,7 +476,7 @@ describe("convexTelemetryModel (pure metric mapping & delta calculation)", () =>
     expect(hashA).toBe(hashB);
     expect(hashA).toMatch(/^[0-9a-f]{64}$/);
 
-    // Workflow Step Timings variables and widgets use live-verified service_name="workflows", canonical units, and no hbar ratios.
+    // Workflow Step Timings variables and widgets use live-verified service_name="workflows", canonical units, and explicit displayType on hbar panels.
     const overviewVars = Option.getOrElse(Option.fromUndefinedOr(overviewSpec.variables), () => []);
     const declaredOverviewVars = new Set(overviewVars.map((variable) => variable.name));
     const workflowVars = overviewVars.filter((variable) => variable.name === "workflow" || variable.name === "step_id");
@@ -483,8 +502,9 @@ describe("convexTelemetryModel (pure metric mapping & delta calculation)", () =>
         expect(expr).not.toContain('job=~"workflows');
         expect(expr).not.toContain("histogram_quantile");
         expect(expr).not.toContain("[5m]");
-        if (expr.includes("/")) {
-          expect(widget.panelType).not.toBe("hbar");
+        if (widget.panelType === "hbar") {
+          expect(Option.fromUndefinedOr(widget.query.displayType)).toEqual(Option.some("hbar"));
+          expect(expr).toContain("[$__range]");
         }
         for (const match of expr.matchAll(/\$([a-z][a-z0-9_]*)/g)) {
           const name = Option.getOrThrow(Option.fromUndefinedOr(match[1]));
