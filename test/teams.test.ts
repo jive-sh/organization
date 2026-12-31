@@ -956,8 +956,8 @@ describe("teams Convex functions and permission enforcement", () => {
     expect(syncResult.synced).toEqual([
       { team: ADMIN_TEAM, mount: "computeDigitalOcean", connection: doConnectionId, grants: 2 },
       { team: "operators", mount: "computeDigitalOcean", connection: doConnectionId, grants: 3 },
-      { team: ADMIN_TEAM, mount: "maple", connection: mapleConnectionId, grants: 3 },
-      { team: "operators", mount: "maple", connection: mapleConnectionId, grants: 2 },
+      { team: ADMIN_TEAM, mount: "maple", connection: mapleConnectionId, grants: 5 },
+      { team: "operators", mount: "maple", connection: mapleConnectionId, grants: 3 },
     ]);
 
     // Admin and operators can create & list workers in the `renovate` pool; engineering is refused.
