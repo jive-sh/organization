@@ -15,7 +15,7 @@
         "jive-agentic-workflow-compute-check": "0.9.0",
         "jive-agentic-workflow-dependency-updates": "0.2.0",
         "jive-agentic-workflow-skill-refinement": "0.11.0",
-        "jive-connector-cloudflare": "0.6.1",
+        "jive-connector-cloudflare": "0.7.0",
         "jive-connector-convex": "0.7.0",
         "jive-connector-digitalocean": "0.7.0",
         "jive-connector-github": "0.19.0",
@@ -252,7 +252,7 @@
 
     "jive-agentic-workflow-skill-refinement": ["jive-agentic-workflow-skill-refinement@0.11.0", "", { "peerDependencies": { "@jive-sh/workflow-platform": "^5.6.0", "effect": "^4.1.7" } }, "sha512-BQoSbZCUCzhkyv/USBhx1rfd46AcRpQPEfCLbIuegFDOv96WRJd12Mj+/C4PFGzHJDRhSllWuVq/SaTPeEeTjw=="],
 
-    "jive-connector-cloudflare": ["jive-connector-cloudflare@0.6.1", "", { "dependencies": { "aws4fetch": "1.0.20", "effect": "4.1.7", "jive-abstract-connector": "0.25.0", "jive-resource-provider-backend-host": "0.2.0", "jive-resource-provider-domain-host": "0.2.0", "jive-resource-provider-object-store": "0.4.0", "jive-resource-provider-static-site-host": "0.4.0" }, "peerDependencies": { "convex": "^1.48.0" } }, "sha512-lwAbBuVLs9PlAhVi2lxur/Jq0n9jqPPjIp1XzTMZoCSSN3H6AgJE9bN9VlPiDut/GRNA0/95UZ2lZ0bc9isvQg=="],
+    "jive-connector-cloudflare": ["jive-connector-cloudflare@0.7.0", "", { "dependencies": { "aws4fetch": "1.0.20", "effect": "4.1.7", "jive-abstract-connector": "0.25.0", "jive-resource-provider-backend-host": "0.2.0", "jive-resource-provider-domain-host": "0.2.0", "jive-resource-provider-object-store": "0.4.0", "jive-resource-provider-static-site-host": "0.4.0" }, "peerDependencies": { "convex": "^1.48.0" } }, "sha512-rctP2YAOJM7gbtbL889oemWEV1VbVJUx/nzbCXf6wjVhET/DCeHTiCp/C6oY4tQhffMFliwibHIFVUAS/1cwnA=="],
 
     "jive-connector-convex": ["jive-connector-convex@0.7.0", "", { "dependencies": { "effect": "4.1.7", "jive-abstract-connector": "0.28.0", "jive-resource-provider-backend-host": "0.2.0" }, "peerDependencies": { "convex": "^1.48.0" } }, "sha512-SPNwnDy43zskwWZ3qGdakl3gi8heucg87NW6fl0tTVyYqZJkwpUydiBLZX/jwOKLyMbZ/mKxWVqaZtw1eTp66g=="],
 
