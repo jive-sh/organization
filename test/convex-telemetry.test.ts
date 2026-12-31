@@ -27,7 +27,6 @@ import {
   jiveObservabilityDashboardSpec,
   managedObservabilityDashboards,
 } from "../dist/convex/observabilityDashboardSpec";
-import { organization } from "../dist/convex/organization";
 import schema from "../dist/convex/schema";
 import * as workflows from "../dist/convex/workflows";
 import { observabilityDashboards, organizationDefinition } from "../src/index";
@@ -295,13 +294,18 @@ describe("convexTelemetryModel (pure metric mapping & delta calculation)", () =>
       Option.some(["deployment", "project", "repository", "abstraction", "step", "job", "outcome", "ref_category", "workflow", "step_id"]),
     );
     // All 8 Convex widgets remain intact.
-    expect(overviewSpec.widgets.filter((widget) => widget.sectionId === "sec-convex")).toHaveLength(8);
+    expect(overviewSpec.widgets.filter((widget) => Option.contains(Option.fromUndefinedOr(widget.sectionId), "sec-convex"))).toHaveLength(8);
 
     // CI/CD widgets on both dashboards come from one single source of truth (identical IDs, panelTypes, units, and PromQL).
-    const overviewCiWidgets = overviewSpec.widgets.filter((widget) => widget.sectionId === "sec-ci");
-    expect(overviewCiWidgets.map(({ id, title, panelType, unit, query }) => ({ id, title, panelType, unit, query }))).toEqual(
-      cicdSpec.widgets.map(({ id, title, panelType, unit, query }) => ({ id, title, panelType, unit, query })),
-    );
+    const overviewCiWidgets = overviewSpec.widgets.filter((widget) => Option.contains(Option.fromUndefinedOr(widget.sectionId), "sec-ci"));
+    const widgetShape = (widget: (typeof cicdSpec.widgets)[number]) => ({
+      id: widget.id,
+      title: widget.title,
+      panelType: widget.panelType,
+      maybeUnit: Option.fromUndefinedOr(widget.unit),
+      query: widget.query,
+    });
+    expect(overviewCiWidgets.map(widgetShape)).toEqual(cicdSpec.widgets.map(widgetShape));
 
     const declaredCicdVars = new Set(cicdDashboardVariables().map((variable) => variable.name));
     const allowedUnits = new Set(["duration_ms", "number", "percent_100"]);
