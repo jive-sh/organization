@@ -300,7 +300,7 @@ export const organizationDefinition = createOrganization({
   maybeExtensions: Option.some({
     ...ORGANIZATION_EXTENSIONS_DEFAULTS,
     directory: "src/extensions",
-    overrideModules: ["installedWorkflows", "workflows", "workers", "dependencies", "teams"],
+    overrideModules: ["installedWorkflows", "workflows", "dependencies", "teams"],
   }),
 });
 

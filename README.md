@@ -18,11 +18,11 @@ or the organization runs it (self-hosted), as the organization chose when it was
   - `commentAnswering` from
     `jive-agentic-workflow-comment-answering`, which answers the comments members leave on the elements of its
     workflows' diagrams in the Jive app. `comments: true` has `jive-organization cicd build` generate `comments.ts`, which keeps
-    those comments (the generated `workflowComments.ts` exports what a member calls, and `workers.ts` re-exports what the
-    answering workflow's steps call), and makes each new comment, and each newly put 👍, a
+    those comments (the generated `workflowComments.ts` exports what a member calls, and the generated `workers.ts` what
+    the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
     task of `commentAnswering` in the same transaction. Its steps run on no worker yet, so its tasks wait at Decide.
   - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.11.0) has three triggers. It accepts a
-    feedback item a member's machine adds (`workers.ts`), a request to run an item again, and a 5-minute timer whose
+    feedback item a member's machine adds (the generated `workers.ts`), a request to run an item again, and a 5-minute timer whose
     Requeue due step sends parked items back. The machine that added an item can retract it with `skill-sync retract <item>`
     (`POST /worker/feedback/retract`): its task ends at `retracted`, and nothing sends it back. An item in Choose examples,
     Retire cases or Install is refused until that step ends, and an installed one is kept. A step that is running when its
@@ -157,7 +157,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
 - The workflow platform starts workers through the existing `computeDigitalOcean` connector. On activation,
   the platform schedules `computeLauncher:wake` once per minute. Each wake starts a launch turn and schedules the next wake. The app supplies the installed workflows, bindings and
   worker sessions. The platform records each launch in `computeLaunches`, counts live workers against the workflow’s limits,
-  and reconciles their state and removal through the connector. Each compute worker calls `workers.ts` with a session
+  and reconciles their state and removal through the connector. Each compute worker calls the generated `workers.ts` with a session
   bound to its live launch and workflow. Workers read and write run files at `/worker/files`.
   A step that lists a declared resource reaches it with `workers:resourceCall`, which runs one function of the connector the resource is
   bound to, as the step's workflow, through `workflows:callResource` (jive-abstract-organization 0.14.0).
