@@ -16,7 +16,11 @@ import { v } from "convex/values";
 import { Array, Option, Schema } from "effect";
 import {
   CI_CALLER_PATH,
+  CI_DEPLOY_FINALIZE_PATH,
+  CI_DEPLOY_PUSH_PATH,
+  CI_DEPLOY_UPLOAD_URL_PATH,
   CI_DISCOVER_PATH,
+  CONNECTOR_OAUTH_CALLBACK_PATH,
   deriveOrgSessionToken,
   CI_ON_PATH,
   GITHUB_OWNER_ID_VARIABLE,
@@ -53,10 +57,10 @@ const mapleMutation: MutationBuilder<Model, "public"> = mutationGeneric;
 
 interface MetricCall {
   readonly connection: string;
-  readonly caller: unknown;
+  readonly organization: string;
   readonly args: unknown;
 }
-const lastCallerOf = (calls: ReadonlyArray<MetricCall>) => Option.map(Array.last(calls), ({ caller }) => caller);
+const lastMetricCallOf = (calls: ReadonlyArray<MetricCall>) => Option.map(Array.last(calls), ({ organization: org, args }) => ({ organization: org, args }));
 
 const mapleProviderSchema = [
   {
@@ -78,7 +82,10 @@ const mapleProviderSchema = [
             name: "query",
             requires: "read",
             idArguments: [],
-            args: { expr: { fieldType: { type: "string" }, optional: false } },
+            args: {
+              id: { fieldType: { type: "string" }, optional: false },
+              expr: { fieldType: { type: "string" }, optional: false },
+            },
             returns: { type: "any" },
           },
           {
@@ -108,7 +115,7 @@ function emptyConnectorModules() {
   };
 }
 
-function mapleComponentModules(calls: Array<MetricCall>, allowLog: Array<{ readonly holder: string; readonly grants: ReadonlyArray<unknown> }>) {
+function mapleComponentModules(calls: Array<MetricCall>) {
   let nextDeviceSeq = 1;
   return {
     "./component/_generated/api.ts": async () => ({}),
@@ -133,17 +140,6 @@ function mapleComponentModules(calls: Array<MetricCall>, allowLog: Array<{ reado
       schema: queryGeneric({
         args: {},
         handler: async () => mapleProviderSchema,
-      }),
-      allow: mutationGeneric({
-        args: {
-          connection: v.string(),
-          organization: v.string(),
-          holder: v.string(),
-          grants: v.array(v.any()),
-        },
-        handler: async (_ctx, { holder, grants }) => {
-          allowLog.push({ holder, grants });
-        },
       }),
       forOrganization: mapleQuery({
         args: { organization: v.string() },
@@ -241,16 +237,16 @@ function mapleComponentModules(calls: Array<MetricCall>, allowLog: Array<{ reado
     }),
     "./component/metrics.ts": async () => ({
       query: actionGeneric({
-        args: { connection: v.string(), caller: v.any(), expr: v.string() },
-        handler: async (_ctx, { connection, caller, expr }) => {
-          calls.push({ connection, caller, args: { expr } });
-          return { series: [{ connection, expr, caller }] };
+        args: { connection: v.string(), organization: v.string(), id: v.string(), expr: v.string() },
+        handler: async (_ctx, { connection, organization: org, id, expr }) => {
+          calls.push({ connection, organization: org, args: { id, expr } });
+          return { series: [{ connection, organization: org, id, expr }] };
         },
       }),
       ingestBatch: actionGeneric({
-        args: { connection: v.string(), caller: v.any(), id: v.string(), metrics: v.array(v.any()) },
-        handler: async (_ctx, { connection, caller, id, metrics }) => {
-          calls.push({ connection, caller, args: { id, metrics } });
+        args: { connection: v.string(), organization: v.string(), id: v.string(), metrics: v.array(v.any()) },
+        handler: async (_ctx, { connection, organization: org, id, metrics }) => {
+          calls.push({ connection, organization: org, args: { id, metrics } });
           return { status: "accepted", count: metrics.length };
         },
       }),
@@ -268,7 +264,6 @@ interface Addition {
 
 function makeFixture({ pendingAdditions }: { readonly pendingAdditions: ReadonlyArray<Addition> } = { pendingAdditions: [] }) {
   const metricCalls = Array.empty<MetricCall>();
-  const allowLog = Array.empty<{ readonly holder: string; readonly grants: ReadonlyArray<unknown> }>();
   const dependencyAddCalls = Array.empty<string>();
 
   const t = convexTest(schema, {
@@ -298,11 +293,11 @@ function makeFixture({ pendingAdditions }: { readonly pendingAdditions: Readonly
     }),
   });
 
-  t.registerComponent("maple", mapleComponentSchema, mapleComponentModules(metricCalls, allowLog));
+  t.registerComponent("maple", mapleComponentSchema, mapleComponentModules(metricCalls));
   for (const mount of ["github", "packageRegistryNpm", "backendHostConvex", "taskBoardJira", "cloudflare", "computeDigitalOcean"]) {
     t.registerComponent(mount, defineSchema({}), emptyConnectorModules());
   }
-  return { t, metricCalls, allowLog, dependencyAddCalls };
+  return { t, metricCalls, dependencyAddCalls };
 }
 
 const toBase64Url = (input: Uint8Array | string): string => {
@@ -348,8 +343,6 @@ test("connectors module preserves existing exports and wires every 0.34.0 CLI v2
     "runDeploySetup",
     "call",
     "issue",
-    "allow",
-    "caller",
     "sealForImport",
     "groups",
     "request",
@@ -377,6 +370,8 @@ test("connectors module preserves existing exports and wires every 0.34.0 CLI v2
   for (const name of expectedExports) {
     expect(Object.hasOwn(connectors, name)).toBe(true);
   }
+  expect("allow" in connectors).toBe(false);
+  expect("caller" in connectors).toBe(false);
   expect(connectors.runDeploySetup.isAction).toBe(true);
   expect(connectors.runDeploySetup.isInternal).toBe(true);
   expect("isPublic" in connectors.runDeploySetup).toBe(false);
@@ -537,7 +532,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
   await t.mutation(makeFunctionReference<"mutation">("teams:setMemberTeams"), {
     ...owner,
     account: "member-1",
-    teams: ["engineering"],
+    teams: ["operators"],
   });
 
   // Connect default maple account via device-code flow.
@@ -597,10 +592,10 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
     provider: "observability",
     resource: "metric",
     action: "query",
-    args: { expr: "default_q" },
+    args: { id: "workflows", expr: "default_q" },
   });
   expect(onDefault).toMatchObject({ status: "answered", connection: { ref: "maple.staging", source: "default" } });
-  expect(lastCallerOf(metricCalls)).toEqual(Option.some({ holder: "account:member-1", organization }));
+  expect(lastMetricCallOf(metricCalls)).toEqual(Option.some({ organization, args: { id: "workflows", expr: "default_q" } }));
 
   // Precedence 2: workflow binding (`maple.default`).
   const onBinding = await t.action(makeFunctionReference<"action">("connectors:on"), {
@@ -609,7 +604,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
     resource: "metric",
     action: "query",
     workflow: "alerts",
-    args: { expr: "binding_q" },
+    args: { id: "workflows", expr: "binding_q" },
   });
   expect(onBinding).toMatchObject({ status: "answered", connection: { ref: "maple.default", source: "binding" } });
 
@@ -621,7 +616,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
     action: "query",
     workflow: "alerts",
     connector: "maple.staging",
-    args: { expr: "explicit_q" },
+    args: { id: "workflows", expr: "explicit_q" },
   });
   expect(onExplicit).toMatchObject({ status: "answered", connection: { ref: "maple.staging", source: "explicit" } });
 
@@ -640,7 +635,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
       provider: "observability",
       resource: "metric",
       action: "query",
-      args: { expr: "x", caller: { holder: "spoofed" } },
+      args: { id: "workflows", expr: "x", caller: { holder: "spoofed" } },
     }),
   ).toMatchObject({ status: "refused" });
 
@@ -673,7 +668,7 @@ test("connect, pollConnect, discover, defaults, bindings, on precedence, and dis
 });
 
 test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC audience, narrow pipelineCiJobOf, and deploy-only separation", async () => {
-  const { t, metricCalls, allowLog } = makeFixture();
+  const { t, metricCalls } = makeFixture();
   const owner = await adminSession(t, { account: "owner-1" });
 
   // Seed a maple connection and two repository bindings (one for repo 1001, one for repo 2002).
@@ -752,7 +747,19 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
   });
   expect(prTargetResp.status).toBe(403);
 
-  // 4. Narrow CI job (pull_request, no environment): allowed on /ci/connectors/discover & /ci/connectors/on under `ci-job:1001`, refused on deploy-only `/ci/caller` & `/ci/connectors/call`.
+  // The keyless deploy routes (jive-abstract-organization 0.116.0, 0.128.0) admit only a deploy job of this organization's
+  // recorded repository: no token is refused, and so is a pull request's job.
+  for (const path of [CI_DEPLOY_UPLOAD_URL_PATH, CI_DEPLOY_PUSH_PATH, CI_DEPLOY_FINALIZE_PATH]) {
+    expect((await t.fetch(path, { method: "POST", body: "{}" })).status).toBe(401);
+    const pullRequestToken = await signer.sign({ ...baseClaims, event_name: "pull_request", ref: "refs/pull/42/merge" });
+    const pullRequestResp = await t.fetch(path, { method: "POST", headers: { Authorization: `Bearer ${pullRequestToken}` }, body: "{}" });
+    expect(pullRequestResp.status).toBe(403);
+  }
+  // jive-abstract-organization 0.130.0 exports an OAuth callback route, which this organization doesn't mount.
+  expect((await t.fetch(CONNECTOR_OAUTH_CALLBACK_PATH, { method: "GET" })).status).toBe(404);
+
+  // 4. Narrow CI job (pull_request, no environment): allowed on /ci/connectors/discover and built-in CI telemetry ingest
+  // on /ci/connectors/on, refused on ungranted actions and deploy-only routes.
   const narrowToken = await signer.sign({ ...baseClaims, event_name: "pull_request", ref: "refs/pull/42/merge" });
   const narrowDiscoverResp = await t.fetch(CI_DISCOVER_PATH, {
     method: "POST",
@@ -769,14 +776,33 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
   const narrowOnResp = await t.fetch(CI_ON_PATH, {
     method: "POST",
     headers: { Authorization: `Bearer ${narrowToken}` },
-    body: JSON.stringify({ provider: "observability", resource: "metric", action: "query", args: { expr: "ci_pr" } }),
+    body: JSON.stringify({
+      provider: "observability",
+      resource: "metric",
+      action: "ingestBatch",
+      args: { id: "cicd", metrics: [{ name: "pipeline_duration_seconds", samples: [] }] },
+    }),
   });
   expect(narrowOnResp.status).toBe(200);
   expect(await narrowOnResp.json()).toMatchObject({
     status: "answered",
     connection: { ref: "maple.default", source: "binding" },
+    result: { status: "accepted", count: 1 },
   });
-  expect(lastCallerOf(metricCalls)).toEqual(Option.some({ holder: "ci-job:1001", organization }));
+  expect(lastMetricCallOf(metricCalls)).toEqual(
+    Option.some({ organization, args: { id: "cicd", metrics: [{ name: "pipeline_duration_seconds", samples: [] }] } }),
+  );
+
+  // Ungranted metric query from repo 1001 is refused in organization code before touching the connector.
+  const metricCallsBeforeRefused = metricCalls.length;
+  const narrowQueryResp = await t.fetch(CI_ON_PATH, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${narrowToken}` },
+    body: JSON.stringify({ provider: "observability", resource: "metric", action: "query", args: { id: "workflows", expr: "ci_pr" } }),
+  });
+  expect(narrowQueryResp.status).toBe(200);
+  expect(await narrowQueryResp.json()).toMatchObject({ status: "refused" });
+  expect(metricCalls).toHaveLength(metricCallsBeforeRefused);
 
   // Deploy-only routes still refuse narrow CI jobs without an environment.
   const narrowCallerResp = await t.fetch(CI_CALLER_PATH, {
@@ -788,11 +814,11 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
   const narrowCallResp = await t.fetch("/ci/connectors/call", {
     method: "POST",
     headers: { Authorization: `Bearer ${narrowToken}` },
-    body: JSON.stringify({ connection: "maple:1", module: "metrics", function: "query", args: { expr: "x" } }),
+    body: JSON.stringify({ connection: "maple:1", module: "metrics", function: "query", args: { id: "workflows", expr: "x" } }),
   });
   expect(narrowCallResp.status).toBe(403);
 
-  // 5. Deploy job (push on main + environment): allowed on /ci/connectors/on under `repository:1001` AND on /ci/caller.
+  // 5. Deploy job (push on main + environment): allowed on /ci/connectors/on for built-in CI telemetry AND on /ci/caller.
   const deployToken = await signer.sign({
     ...baseClaims,
     sub: "repo:jive-sh/jive:environment:Production",
@@ -804,10 +830,22 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
   const deployOnResp = await t.fetch(CI_ON_PATH, {
     method: "POST",
     headers: { Authorization: `Bearer ${deployToken}` },
-    body: JSON.stringify({ provider: "observability", resource: "metric", action: "query", args: { expr: "deploy_main" } }),
+    body: JSON.stringify({
+      provider: "observability",
+      resource: "metric",
+      action: "ingestBatch",
+      args: { id: "cicd", metrics: [{ name: "deploy_duration_seconds", samples: [] }] },
+    }),
   });
   expect(deployOnResp.status).toBe(200);
-  expect(lastCallerOf(metricCalls)).toEqual(Option.some({ holder: "repository:1001", organization }));
+  expect(await deployOnResp.json()).toMatchObject({
+    status: "answered",
+    connection: { ref: "maple.default", source: "binding" },
+    result: { status: "accepted", count: 1 },
+  });
+  expect(lastMetricCallOf(metricCalls)).toEqual(
+    Option.some({ organization, args: { id: "cicd", metrics: [{ name: "deploy_duration_seconds", samples: [] }] } }),
+  );
 
   const deployCallerResp = await t.fetch(CI_CALLER_PATH, {
     method: "POST",
@@ -816,25 +854,4 @@ test("HTTP routes /ci/connectors/discover and /ci/connectors/on enforce OIDC aud
   });
   expect(deployCallerResp.status).toBe(200);
   expect(await deployCallerResp.json()).toEqual({ status: "allowed", kind: "job", holder: "repository:1001" });
-
-  // 6. Verified CI job ingesting `cicd` metrics is temporarily refused before touching connector grants or metrics.
-  allowLog.length = 0;
-  const metricCallsBeforePause = metricCalls.length;
-  const cicdIngestResp = await t.fetch(CI_ON_PATH, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${narrowToken}` },
-    body: JSON.stringify({
-      provider: "observability",
-      resource: "metric",
-      action: "ingestBatch",
-      args: { id: "cicd", metrics: [{ name: "pipeline_duration_seconds", samples: [] }] },
-    }),
-  });
-  expect(cicdIngestResp.status).toBe(200);
-  expect(await cicdIngestResp.json()).toEqual({
-    status: "refused",
-    reason: "CI metric telemetry is temporarily paused.",
-  });
-  expect(allowLog).toEqual([]);
-  expect(metricCalls).toHaveLength(metricCallsBeforePause);
 });

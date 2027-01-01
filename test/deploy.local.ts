@@ -51,7 +51,6 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "registerDefinition",
       "remove",
       "setBudgets",
-      "provisionResource",
       "bindResources",
       "unbindResource",
       "unboundResources",
@@ -62,6 +61,7 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "requeueTask",
       "setTaskFields",
       "task",
+      "taskStatus",
       "counts",
       "installedWorkflows",
       "tasksAt",
@@ -125,6 +125,14 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     await expect(
       newClient().mutation(makeFunctionReference<"mutation">("workflowView:setRunLimit"), { sessionToken, workflow: "computeCheck", limit: 2 }),
     ).rejects.toThrow("WorkflowAccessRefused");
+    // Only a member lists or adds the comments on a workflow's diagram.
+    const current = { workflow: "computeCheck", version: { kind: "current" } };
+    await expect(newClient().query(makeFunctionReference<"query">("workflowComments:list"), { ...current, sessionToken })).rejects.toThrow(
+      "CommentAccessRefused",
+    );
+    await expect(
+      newClient().mutation(makeFunctionReference<"mutation">("workflowComments:add"), { ...current, element: "onMachine", text: "Why?", sessionToken }),
+    ).rejects.toThrow("CommentAccessRefused");
     // A worker's resource call needs a worker session.
     await expect(
       newClient().action(makeFunctionReference<"action">("workers:resourceCall"), {
@@ -146,6 +154,8 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "connectors:_storePasskeySigners",
       "connectors:_passkeySignerMount",
       "connectors:_cliState",
+      "connectors:_disconnectState",
+      "connectors:_repositoryReadState",
       "connectors:_readPendingConnect",
       "keys:initialize",
       "keys:lookupPasskeyInternal",
@@ -184,8 +194,6 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       "connectors:readback",
       "keys:initialize",
       "keys:signSshInternal",
-      "teams:syncResourceGrants",
-      "teams:syncTeamResourceGrants",
     ]) {
       await expect(newClient().action(makeFunctionReference<"action">(path), {})).rejects.toThrow("Could not find public function");
     }
@@ -206,13 +214,16 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
       reason: "no live launch has this session",
     });
     expect(await newClient().query(makeFunctionReference<"query">("computeLauncher:waiting"), machineCall)).toEqual({ status: "stop" });
-    // Compute keeps only an owner's allow: workers and filesystems have no functions of their own (jive-abstract-organization 0.98.0).
+    // Compute has no public functions: workers and filesystems run through connectors:on and compute:allow is removed.
     for (const method of ["run", "get", "remove", "createFilesystem", "removeFilesystem", "createVolume", "removeVolume"]) {
       const removed = newClient().action(makeFunctionReference<"action">("compute:" + method), { sessionToken });
       await expect(removed).rejects.toThrow("Could not find public function");
     }
-    // The CI gate's functions are public, and answer a caller with an unknown session only that it may not.
-    expect(await newClient().query(makeFunctionReference<"query">("connectors:caller"), { sessionToken })).toMatchObject({ status: "refused" });
+    // connectors:caller, connectors:allow, and compute:allow are removed once authorization runs in organization code.
+    for (const path of ["compute:allow", "connectors:allow"]) {
+      await expect(newClient().mutation(makeFunctionReference<"mutation">(path), { sessionToken })).rejects.toThrow("Could not find public function");
+    }
+    await expect(newClient().query(makeFunctionReference<"query">("connectors:caller"), { sessionToken })).rejects.toThrow("Could not find public function");
     expect(await newClient().query(makeFunctionReference<"query">("connectors:discover"), { sessionToken })).toMatchObject({ status: "refused" });
     expect(
       await newClient().action(makeFunctionReference<"action">("connectors:call"), {
@@ -231,6 +242,30 @@ describe("organization deploy to a self-hosted server (the local backend)", () =
     expect(await newClient().action(makeFunctionReference<"action">("connectors:disconnect"), { sessionToken, connection: "github.default" })).toMatchObject({
       status: "refused",
     });
+    // Only an owner disconnects an account or uninstalls a connector (jive-abstract-organization 0.120.0).
+    expect(
+      await newClient().action(makeFunctionReference<"action">("connectors:executeDisconnect"), {
+        sessionToken,
+        target: { kind: "connection", connection: "github.default" },
+        expectedMount: "github",
+        expectedPackageName: "jive-connector-github",
+        expectedConnectionIds: ["github.default"],
+      }),
+    ).toMatchObject({ status: "refused" });
+    // What 0.126.0, 0.127.0 and 0.130.0 add: a member reads a repository's read connection, its submodules and the git
+    // author of an account; only an owner configures or removes an organization's own OAuth client.
+    expect(
+      await newClient().query(makeFunctionReference<"query">("connectors:resolveRepositoryReadConnection"), { sessionToken, repository: "jive-sh/edge" }),
+    ).toMatchObject({ status: "refused" });
+    for (const [path, args] of [
+      ["connectors:readRepositorySubmodules", { repository: "jive-sh/edge", connector: "github" }],
+      ["connectors:resolveGitAuthor", { owner: "jive-sh", connection: "github.default" }],
+      ["connectors:configureOAuthClient", { connector: "github", method: "oauth", clientId: "client" }],
+      ["connectors:oauthClientStatus", { connector: "github", method: "oauth" }],
+      ["connectors:removeOAuthClient", { connector: "github", method: "oauth" }],
+    ] as const) {
+      expect(await newClient().action(makeFunctionReference<"action">(path), { ...args, sessionToken })).toMatchObject({ status: "refused" });
+    }
     expect(
       await newClient().action(makeFunctionReference<"action">("connectors:on"), {
         sessionToken,

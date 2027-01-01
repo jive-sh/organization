@@ -6,8 +6,10 @@ or the organization runs it (self-hosted), as the organization chose when it was
 
 - `src/index.ts` declares the `jive-sh` organization Alchemy-style using `jive-abstract-organization` (`0.87.0+`):
   all 7 connectors (`github`, `packageRegistryNpm`, `backendHostConvex`, `taskBoardJira`, `cloudflare`,
-  `computeDigitalOcean`, `maple`), workflows, resources, teams, worker/compute/repository-account wiring, and custom
-  organization extensions under `src/extensions/`. `jive-organization cicd build` compiles `src/index.ts` and merges
+  `computeDigitalOcean`, `maple`), workflows (from `src/workflows.ts`), resources, teams, repository deploy grants
+  (`defineRepositoryGrants`), dependencyUpdates' GitHub grants (`defineWorkflowGrants`), worker/compute/repository-account wiring, and custom organization extensions under
+  `src/extensions/` (only Skill refinement's registration hold in `workflows.ts`, `skillRefinementRegistration.ts`, and
+  `references.ts`). `jive-organization cicd build` compiles `src/index.ts` and merges
   `src/extensions/` into the deployable Convex app under `dist/` (`dist/convex.json` and `dist/convex/*.ts`), with no
   hand-written `src/convex/` boilerplate or root `convex.json`. What the organization installs:
   - hourly AI Collab Contents maintenance. The native timer in `commandDocMaintenanceHourly` dispatches a
@@ -17,11 +19,12 @@ or the organization runs it (self-hosted), as the organization chose when it was
     store, and keeps its machine warm for 120 seconds after each task.
   - `commentAnswering` from
     `jive-agentic-workflow-comment-answering`, which answers the comments members leave on the elements of its
-    workflows' diagrams in the Jive app. `comments.ts` keeps those comments (`workflowComments.ts` exports what a member
-    calls, `workers.ts` what the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
+    workflows' diagrams in the Jive app. `comments: true` has `jive-organization cicd build` generate `comments.ts`, which keeps
+    those comments (the generated `workflowComments.ts` exports what a member calls, and the generated `workers.ts` what
+    the answering workflow's steps call), and makes each new comment, and each newly put 👍, a
     task of `commentAnswering` in the same transaction. Its steps run on no worker yet, so its tasks wait at Decide.
   - `skillRefinement` from `jive-agentic-workflow-skill-refinement` (0.11.0) has three triggers. It accepts a
-    feedback item a member's machine adds (`workers.ts`), a request to run an item again, and a 5-minute timer whose
+    feedback item a member's machine adds (the generated `workers.ts`), a request to run an item again, and a 5-minute timer whose
     Requeue due step sends parked items back. The machine that added an item can retract it with `skill-sync retract <item>`
     (`POST /worker/feedback/retract`): its task ends at `retracted`, and nothing sends it back. An item in Choose examples,
     Retire cases or Install is refused until that step ends, and an installed one is kept. A step that is running when its
@@ -53,13 +56,13 @@ or the organization runs it (self-hosted), as the organization chose when it was
     because Add connector and Add workflow need plain versions in `package.json`. Installed workflows and Convex components use platform 5.8.0.
     Only Judge uses Convex State Machines. The diagram routes `draftAgain` to Draft, `winner` to Install and
     `noWinner` and `failed` to their respective end states. To disable review only, set `maybeReview: Option.none()` on this definition in
-    `src/convex/installedWorkflows.ts` and redeploy with the same platform version. Existing runs can finish and
+    `src/workflows.ts` and redeploy with the same platform version. Existing runs can finish and
     queued items keep their places. Keep the schema installed while earlier decisions remain in retention.
     `installed.ts` lists the workflows' names only, each package's from its `<package>/workflow-names`, a module that
     imports nothing, and `convex.config.ts` installs the workflow platform's component once for each name. Convex
     evaluates that config within one second on every push, so it loads none of the workflows' code
-    (jive-abstract-organization 0.23.0). `installedWorkflows.ts` holds the
-    definitions, which only the modules that run workflows import (`workflows.ts`, `workflowView.ts` and
+    (jive-abstract-organization 0.23.0). `installedWorkflows.ts` imports the
+    definitions from `src/workflows.ts`, the list `src/index.ts` declares; only the modules that run workflows import it (`workflows.ts`, `workflowView.ts` and
     `computeLauncher.ts`). `workflows.ts` is the module jive-abstract-organization generates, with Skill refinement's
     version hold as `registerOne`, and makes the functions over them, refusing definitions that name other
     workflows than `installed.ts` does, with the hooks that hand a task to a sub-workflow (`startSubWorkflowTasks`,
@@ -78,7 +81,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
     `CONNECTION_KEY`, kept for the organization name `jive-sh`. Jira's is mounted with no OAuth client, so it doesn't
     sign in yet. Convex's signs in by the Convex CLI's device grant on this server since `jive-connector-convex`
     0.2.0. `github` holds the GitHub connection earlier deploys moved, sealed, from the legacy
-    `gitHostGithub` mount, with its grants, repository choices and workflow bindings. Its sign-in has exactly the `repo`
+    `gitHostGithub` mount, with its repository choices and workflow bindings. Its sign-in has exactly the `repo`
     and `read:org` scopes, so it covers organizations, repositories and Pages sites. Since `jive-connector-github`
     0.10.0/0.11.0, it also exposes the `OrganizationSshKey` setup step (verified via `connectors:completeSetupStep`
     against the organization's SSH public key) and publishes GitHub Pages sites directly to `gh-pages` through
@@ -86,10 +89,10 @@ or the organization runs it (self-hosted), as the organization chose when it was
     `sites.setup`, retiring deploy keys). The legacy mounts `gitHostGithub`
     and `staticSiteHostGithubPages` are no longer installed: Convex keeps an unmounted component's data, so their tables
     stay, and nothing moves on a deploy any more. `packageRegistryNpm` now runs `jive-connector-npm`,
-    swapped in place under the same mount, so its existing connection, grants and repository choices stay as they are
+    swapped in place under the same mount, so its existing connection and repository choices stay as they are
     and nothing moves. An owner starting a new npm sign-in selects the resource types it enables
     (`requestedResources` in `installed.ts`). `computeDigitalOcean` likewise runs `jive-connector-digitalocean`, swapped
-    in place: the component keeps its name, so its connection, grants, computeCheck's binding and its worker records
+    in place: the component keeps its name, so its connection, computeCheck's binding and its worker records
     stay, and cleanup of workers started before the swap keeps working. Its old sign-in asked DigitalOcean for every
     scope the connector's API calls check, so the connection keeps serving workers and filesystems. A new DigitalOcean
     sign-in redirects back to Jive, which organization servers don't take yet. `backendHostConvex` and `taskBoardJira`
@@ -122,7 +125,8 @@ or the organization runs it (self-hosted), as the organization chose when it was
   deployment's admin removes one resource as the organization, such as unpublishing one npm package through
   `packageRegistryNpm`'s `packages.remove`, and the functions a job of
   one of jive-sh's repositories, or a person with a synced session, calls on its connectors (`connectors:call`,
-  `connectors:issue`, an owner's `connectors:allow`). It also exports the generic CLI v2 connector surface introduced in
+  `connectors:issue`), authorizing team memberships and declarative `repositoryGrants` and `workflowGrants` in organization code with zero
+  connector-side grant syncing (the connectors, built on `jive-abstract-connector` 0.35.0, keep no grants, and `connectors:allow` and `connectors:caller` are removed). It also exports the generic CLI v2 connector surface introduced in
   `jive-abstract-organization` 0.34.0 (`connectors:discover`, `connectors:connect`, `connectors:pollConnect`,
   `connectors:disconnect`, `connectors:on`, `connectors:setProviderDefault`, `connectors:clearProviderDefault`,
   `connectors:setBinding`, and `connectors:removeBinding`, backed by `connectorCliTables` in `schema.ts`), with
@@ -132,8 +136,8 @@ or the organization runs it (self-hosted), as the organization chose when it was
   gated by `pipelineJobOf`. `connectors:groups` answers each account's status
   (`Connected`, `SetupIncomplete` or `SignInExpired`) and its setup steps. npm's one step, adding the organization's
   passkey to the npm account, is completed by an owner through `connectors:completeSetupStep`, once npm accepts the
-  passkey. `compute.ts` exports only an owner's `compute:allow` over the DigitalOcean connection, and `http.ts` takes each
-  worker's report at `/connectors/compute/digitalocean/worker-report`. People and jobs run, read and remove DigitalOcean
+  passkey. `http.ts` takes each
+  worker's report at `/connectors/compute/digitalocean/worker-report` (`compute:allow` is removed). People and jobs run, read and remove DigitalOcean
   workers and filesystems through `connectors:on` (`/ci/connectors/on` for a job), as `{ provider: "compute", resource:
   "worker" | "filesystem", action: "create" | "get" | "remove", args }`; `compute:run`, `get`, `remove`,
   `createFilesystem`, `removeFilesystem`, `createVolume`, `removeVolume` and `/ci/compute/*` are gone
@@ -156,7 +160,7 @@ or the organization runs it (self-hosted), as the organization chose when it was
 - The workflow platform starts workers through the existing `computeDigitalOcean` connector. On activation,
   the platform schedules `computeLauncher:wake` once per minute. Each wake starts a launch turn and schedules the next wake. The app supplies the installed workflows, bindings and
   worker sessions. The platform records each launch in `computeLaunches`, counts live workers against the workflow’s limits,
-  and reconciles their state and removal through the connector. Each compute worker calls `workers.ts` with a session
+  and reconciles their state and removal through the connector. Each compute worker calls the generated `workers.ts` with a session
   bound to its live launch and workflow. Workers read and write run files at `/worker/files`.
   A step that lists a declared resource reaches it with `workers:resourceCall`, which runs one function of the connector the resource is
   bound to, as the step's workflow, through `workflows:callResource` (jive-abstract-organization 0.14.0).
@@ -184,9 +188,9 @@ machine has no fixed lifetime. It renews its session between tasks and watches f
 `computeLauncher:renew` and `computeLauncher:waiting`, which the launcher jive-abstract-organization generates exports
 as public functions. Both answer only about the launch whose current session the caller presents.
 
-The workflow declares only `run` on its worker pool. Its holder can start, inspect and remove its own
-workers through `createBound`, `getBound` and `removeBound`. The installation supplies the pool ID,
-connection and caller. The platform never grants access to an individual machine or chooses another
+The workflow declares only `run` on its worker pool. The launcher starts, inspects and removes only the machines of its
+own launches through `createBound`, `getBound` and `removeBound`, naming the workflow as their owner
+(`@jive-sh/workflow-platform` 7.0.0). The installation supplies the pool ID and connection. The platform never grants access to an individual machine or chooses another
 connection. The standalone launcher check has been removed. Use an ordinary `computeCheck` task.
 
 `skillRefinement` uses managed workers. They submit and retract feedback at `/worker/feedback` and `/worker/feedback/retract`. `commandDocMaintenance`,
@@ -194,7 +198,7 @@ connection. The standalone launcher check has been removed. Use an ordinary `com
 
 `computeAlwaysCheck`, `computeMountCheck` and `computeMirrorCheck`, the same package's checks of a machine kept by
 `always`, a read-only mount and a shared volume of git mirrors, are no longer installed. Convex keeps their unmounted
-components' data. Their `machines` bindings to the pool, and the `run` grants those made, stay until the internal
+components' data. Their `machines` bindings to the pool stay until the internal
 `workflows:unbindResource` removes them, and nothing starts a machine for them. The tables `computeMigrations`,
 `computeProofs` and `computeAlwaysLeases` are no longer in the schema: Convex keeps their rows and no longer validates
 them.
