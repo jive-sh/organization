@@ -1,0 +1,41 @@
+import { Option } from "effect";
+import { computeCheck } from "jive-agentic-workflow-compute-check/workflows";
+import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
+import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
+import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
+import {
+  DEFAULT_PULL_REQUEST_EVENT_MAPPER_CONFIG,
+  DEFAULT_REPOSITORY_POLICY,
+  withDependencyUpdatesEventMapper,
+} from "jive-agentic-workflow-dependency-updates";
+import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
+import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
+
+/** Organization policy for `dependencyUpdates` PR webhook intake: trusts `clanker-jive[bot]` alongside standard Renovate bot logins. */
+export const dependencyUpdatesEventMapperConfig = {
+  ...DEFAULT_PULL_REQUEST_EVENT_MAPPER_CONFIG,
+  policy: {
+    ...DEFAULT_REPOSITORY_POLICY,
+    allowedPrAuthors: ["clanker-jive[bot]", "renovate[bot]", "renovate"],
+  },
+} as const;
+
+/**
+ * The workflows this organization installs, as they run: `src/index.ts` declares this list, and the generated
+ * `installedWorkflows` module imports it, so the changes made here survive into Convex. Each comes from its package's
+ * `<package>/workflows`, which loads every step's code. The compute check proves the compute path: its step runs on a
+ * machine the platform starts. Comment answering answers the comments members leave on the workflows' diagrams
+ * (the generated `comments.ts`).
+ */
+export const workflows = [
+  computeCheck,
+  // The original 0.4.0 definition carries its own worker provenance. No style classifier is bound here.
+  withoutStyleJudge(commentAnswering.graph),
+  {
+    ...skillRefinement,
+    maybeReview: Option.some({ step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" }),
+  },
+  commandDocMaintenance,
+  commandDocMaintenanceHourly,
+  withDependencyUpdatesEventMapper(dependencyUpdates, dependencyUpdatesEventMapperConfig),
+];

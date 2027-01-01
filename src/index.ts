@@ -9,18 +9,19 @@ import {
   ORGANIZATION_FEEDBACK_DEFAULTS,
   ORGANIZATION_REPOSITORY_ACCOUNTS_DEFAULTS,
   ORGANIZATION_WORKERS_DEFAULTS,
+  REPOSITORY_GRANTS_DEFAULTS,
   RESOURCE_METADATA_DEFAULTS,
   TEAM_DEFAULTS,
   connector,
+  connectorResourceGrant,
   createOrganization,
+  defineRepositoryGrants,
   defineTeam,
+  defineWorkflowGrants,
   orgPermissions,
   resourceGroup,
   resourceProvider,
 } from "jive-abstract-organization";
-import { commandDocMaintenance, commandDocMaintenanceHourly } from "jive-agentic-workflow-command-doc-maintenance/workflows";
-import { withoutStyleJudge } from "jive-agentic-workflow-comment-answering";
-import { commentAnswering } from "jive-agentic-workflow-comment-answering/workflows";
 import { computeCheck } from "jive-agentic-workflow-compute-check/workflows";
 import { dependencyUpdates } from "jive-agentic-workflow-dependency-updates/workflows";
 import { retraction } from "jive-agentic-workflow-skill-refinement";
@@ -38,13 +39,7 @@ import { gitHost } from "jive-resource-provider-git-host";
 import { observability } from "jive-resource-provider-observability";
 import { staticSiteHost } from "jive-resource-provider-static-site-host";
 import manifest from "../package.json";
-export {
-  repositoryDeployGrants,
-  workflowResourceGrants,
-  type ConnectorGrantEntry,
-  type RepositoryDeployGrantSpec,
-  type WorkflowResourceGrantSpec,
-} from "./extensions/resourceGrants";
+import { workflows } from "./workflows";
 
 /** The one worker pool the compute connector, the launcher and the worker API are scoped to: the compute check's. */
 const workerScopedPool = "jive-compute-test";
@@ -219,7 +214,6 @@ export const operatorsTeam = defineTeam({
     orgPermissions.dependencies.read,
     orgPermissions.keys.read,
     orgPermissions.teams.read,
-    orgPermissions.compute.grant,
     computeProvider.permissions.worker.run(computeCheckWorkers),
     computeProvider.grant(renovateWorkers, ["run", "administer"]),
     observabilityProvider.permissions.metric.read(observabilityMetrics),
@@ -228,26 +222,81 @@ export const operatorsTeam = defineTeam({
   ],
 });
 
+/** Declarative Cloudflare deploy grant for `jive-sh/edge` (`repository:1518534141`), evaluated in organization code. */
+export const edgeDeployGrants = defineRepositoryGrants({
+  ...REPOSITORY_GRANTS_DEFAULTS,
+  repositoryId: "1518534141",
+  maybeRepository: Option.some("jive-sh/edge"),
+  permissions: [backendHostProvider.permissions.deployment.deploy(jiveEdgeDeployment)],
+});
+
+/** Declarative Cloudflare Pages and DNS deploy grants for `jive-sh/docs` (`repository:1444982662`), evaluated in organization code. */
+export const docsDeployGrants = defineRepositoryGrants({
+  ...REPOSITORY_GRANTS_DEFAULTS,
+  repositoryId: "1444982662",
+  maybeRepository: Option.some("jive-sh/docs"),
+  permissions: [
+    staticSiteHostProvider.grant(docsSite, ["publish", "administer"]),
+    connectorResourceGrant({
+      connector: cloudflare,
+      provider: "domain-host",
+      resourceType: "zone",
+      module: "zones",
+      instance: "jive.sh",
+      maybeImmutableId: Option.none(),
+      permissions: ["read"],
+    }),
+    // `domain-host.record` requires `*` until zone/hostname-scoped record grants exist (jive-sh/jive-resource-provider-domain-host#3).
+    connectorResourceGrant({
+      connector: cloudflare,
+      provider: "domain-host",
+      resourceType: "record",
+      module: "records",
+      instance: "*",
+      maybeImmutableId: Option.none(),
+      permissions: ["read", "write"],
+    }),
+  ],
+});
+
+/**
+ * What `dependencyUpdates` may do on GitHub beyond the resources it is bound to: read and update any repository the
+ * connection reaches, and read, update, comment on and merge their pull requests. Evaluated in organization code.
+ */
+export const dependencyUpdatesGrants = defineWorkflowGrants({
+  workflow: dependencyUpdates.name,
+  permissions: [
+    connectorResourceGrant({
+      connector: github,
+      provider: "git-host",
+      resourceType: "repository",
+      module: "repositories",
+      instance: "*",
+      maybeImmutableId: Option.none(),
+      permissions: ["read", "write-source"],
+    }),
+    connectorResourceGrant({
+      connector: github,
+      provider: "git-host",
+      resourceType: "pullRequest",
+      module: "pullRequests",
+      instance: "*",
+      maybeImmutableId: Option.none(),
+      permissions: ["read", "write-source", "comment", "merge"],
+    }),
+  ],
+});
+
 /**
  * Declarative Infrastructure-as-Code definition of the `jive-sh` organization: its installed connectors, workflows,
- * declared resources, teams, worker/compute/repository-account wiring, and custom Convex extensions under
- * `src/extensions/`. `jive-organization cicd build` compiles this file into `dist/convex/`.
+ * declared resources, teams, repository and workflow grants, worker/compute/repository-account wiring, and custom Convex
+ * extensions under `src/extensions/`. `jive-organization cicd build` compiles this file into `dist/convex/`.
  */
 export const organizationDefinition = createOrganization({
   ...ORGANIZATION_DEFAULTS,
   name: manifest.jive.organization.name,
   connectors: [github, packageRegistryNpm, backendHostConvex, taskBoardJira, cloudflare, computeDigitalOcean, maple],
-  workflows: [
-    computeCheck,
-    withoutStyleJudge(commentAnswering.graph),
-    {
-      ...skillRefinement,
-      maybeReview: Option.some({ step: "judge", revision: "draftAgain", approval: "winner", rejection: "noWinner", failure: "failed" }),
-    },
-    commandDocMaintenance,
-    commandDocMaintenanceHourly,
-    dependencyUpdates,
-  ],
+  workflows,
   resources: [
     jiveShOrganization,
     coreRepositories,
@@ -262,6 +311,8 @@ export const organizationDefinition = createOrganization({
     docsSite,
   ],
   teams: [adminTeam, engineeringTeam, operatorsTeam],
+  repositoryGrants: [edgeDeployGrants, docsDeployGrants],
+  workflowGrants: [dependencyUpdatesGrants],
   maybeWorkers: Option.some({
     ...ORGANIZATION_WORKERS_DEFAULTS,
     workWorkflows: [skillRefinement.name, dependencyUpdates.name, computeCheck.name],
@@ -293,6 +344,7 @@ export const organizationDefinition = createOrganization({
     ...ORGANIZATION_DEPENDENCIES_DEFAULTS,
     checkWriteAccess: true,
     trackedLockAdd: true,
+    verifyPublicSourceHead: true,
     maybeInstallBlocked: Option.some("Lockfile preparation is disabled for this organization."),
   }),
   comments: true,
@@ -300,7 +352,7 @@ export const organizationDefinition = createOrganization({
   maybeExtensions: Option.some({
     ...ORGANIZATION_EXTENSIONS_DEFAULTS,
     directory: "src/extensions",
-    overrideModules: ["installedWorkflows", "workflows", "workers", "dependencies", "teams"],
+    overrideModules: ["workflows"],
   }),
 });
 

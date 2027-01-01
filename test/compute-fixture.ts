@@ -4,7 +4,7 @@ import * as tasks from "@jive-sh/workflow-platform/component/tasks.ts";
 import * as worker from "@jive-sh/workflow-platform/component/worker.ts";
 import * as workflows from "@jive-sh/workflow-platform/component/workflows.ts";
 import { convexTest } from "convex-test";
-import { defineSchema, internalActionGeneric, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server";
+import { defineSchema, internalActionGeneric, makeFunctionReference, queryGeneric } from "convex/server";
 import { type Infer, v } from "convex/values";
 import { Array, Option, Record } from "effect";
 import { sessionModules, workerClient } from "./sessions";
@@ -39,8 +39,6 @@ export const registration = {
   graph: computeCheck.graph,
   package: { name: "jive-agentic-workflow-compute-check", version: manifest.dependencies["jive-agentic-workflow-compute-check"] },
 };
-
-const grantValidator = v.object({ resourceType: v.string(), permission: v.string(), instance: v.string(), immutableId: v.optional(v.string()) });
 
 export function configureComputeSessions() {
   process.env["CONVEX_SITE_URL"] = siteUrl;
@@ -78,12 +76,12 @@ export async function fixture() {
     "./platform/workflows.ts": async () => workflows,
   });
   const lifecycle = Array.empty<string>();
-  const permissions = new Map<string, ReadonlyArray<string>>();
   const creators = new Map<string, string>();
   const bound = {
     connection: v.literal(localConnection),
+    organization: v.literal("jive-sh"),
     id: v.literal(pool),
-    caller: v.object({ organization: v.literal("jive-sh"), holder: v.string() }),
+    owner: v.string(),
   };
   const lookup = { ...bound, worker: v.string() };
   const resourceOf = (name: string, ended: boolean) => ({
@@ -96,9 +94,7 @@ export async function fixture() {
     createdAt: 1,
     ...(ended ? { exitCode: 0, endedAt: 2 } : { exitCode: NOTHING, endedAt: NOTHING }),
   });
-  const permitted = (holder: string) => Option.getOrElse(Option.fromUndefinedOr(permissions.get(holder)), () => Array.empty<string>());
-  const owns = (holder: string, name: string) =>
-    name.startsWith(pool + "/") && Option.contains(Option.fromUndefinedOr(creators.get(name)), holder) && permitted(holder).includes("run");
+  const owns = (owner: string, name: string) => name.startsWith(pool + "/") && Option.contains(Option.fromUndefinedOr(creators.get(name)), owner);
   t.registerComponent(MOUNT, defineSchema({}), {
     "./connector/_generated/api.ts": async () => ({}),
     "./connector/connection.ts": async () => ({
@@ -120,44 +116,36 @@ export async function fixture() {
           },
         ],
       }),
-      allow: mutationGeneric({
-        args: { organization: v.string(), connection: v.string(), holder: v.string(), grants: v.array(grantValidator) },
-        handler: (_, args) => {
-          expect(args).toMatchObject({ organization: "jive-sh", connection: localConnection, holder: "workflow:computeCheck" });
-          expect(args.grants).toEqual([{ resourceType: "worker", permission: "run", instance: pool }]);
-          permissions.set(args.holder, ["run"]);
-        },
-      }),
     }),
     "./connector/workers.ts": async () => ({
       createBound: internalActionGeneric({
         args: { ...bound, spec: compute.resourceTypes.worker.spec },
-        handler: (_, { spec, id, caller }) => {
+        handler: (_, { spec, id, owner }) => {
           const name = id + "/" + spec.name;
           expect(spec.pool).toBe(id);
           expect(spec.environment).toMatchObject({ JIVE_WORKER_ID: name, JIVE_WORKFLOW: "computeCheck" });
-          expect(permitted(caller.holder)).toEqual(["run"]);
+          expect(owner).toBe("workflow:computeCheck");
           expect(spec.filesystems).toEqual([]);
-          if (creators.has(name) && !owns(caller.holder, name)) return { status: "refused", reason: "different creator" };
+          if (creators.has(name) && !owns(owner, name)) return { status: "refused", reason: "different creator" };
           sessions.set(name, Option.getOrThrow(Record.get(spec.environment, "JIVE_ORG_SESSION_TOKEN")));
           specs.set(name, spec);
-          creators.set(name, caller.holder);
+          creators.set(name, owner);
           lifecycle.push("createBound " + name);
           return { status: "ready", resource: resourceOf(name, false) };
         },
       }),
       getBound: internalActionGeneric({
         args: lookup,
-        handler: (_, { caller, worker: name }) => {
-          if (!owns(caller.holder, name)) return { status: "refused", reason: "different creator" };
+        handler: (_, { owner, worker: name }) => {
+          if (!owns(owner, name)) return { status: "refused", reason: "different creator" };
           lifecycle.push("getBound " + name);
           return { status: "found", resource: resourceOf(name, true) };
         },
       }),
       removeBound: internalActionGeneric({
         args: lookup,
-        handler: (_, { caller, worker: name }) => {
-          if (!owns(caller.holder, name)) return { status: "refused", reason: "different creator" };
+        handler: (_, { owner, worker: name }) => {
+          if (!owns(owner, name)) return { status: "refused", reason: "different creator" };
           lifecycle.push("removeBound " + name);
           creators.delete(name);
           return { status: "removed" };

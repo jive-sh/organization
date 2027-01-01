@@ -3,7 +3,7 @@ import { lineIdOf } from "@jive-sh/workflow-platform";
 import type { ComponentApi } from "@jive-sh/workflow-platform/component/_generated/component.js";
 import platformSchema from "@jive-sh/workflow-platform/component/schema.ts";
 import { convexTest, type TestConvex } from "convex-test";
-import { actionGeneric, defineSchema, makeFunctionReference, mutationGeneric, queryGeneric } from "convex/server";
+import { actionGeneric, defineSchema, makeFunctionReference, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { Array, Effect, Option, Record as Records, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -29,7 +29,7 @@ import recording from "./skill-refinement-0.9.1.json";
  *   accepting telemetry batches and once with Maple refusing/throwing.
  * - Verifies `take`, `complete`, `fail` (normal and outside), `resume` (`requeueTask`), and `withdraw`
  *   (`/worker/feedback/retract`) all succeed and flush the real scheduled `workflows:emitStepTelemetry` action
- *   with ephemeral single-call grants always revoked in `finally`.
+ *   directly into `maple` with `{ connection, organization, id, metrics }` and zero connector grants or `caller`.
  */
 
 const Kind = Schema.Struct({
@@ -61,12 +61,6 @@ afterEach(() => {
 
 type MapleMode = "accept" | "fail";
 
-interface RecordedGrant {
-  readonly resourceType: string;
-  readonly instance: string;
-  readonly permission: string;
-}
-
 interface TelemetryFixture {
   readonly t: TestConvex<typeof schema>;
   readonly component: ComponentApi;
@@ -74,7 +68,6 @@ interface TelemetryFixture {
   readonly device: ReturnType<typeof workerClient>;
   readonly ingested: Array<{ readonly id: string; readonly metrics: ReadonlyArray<MetricBatchItem> }>;
   readonly attempts: { count: number };
-  readonly activeGrants: Map<string, ReadonlyArray<RecordedGrant>>;
   readonly registerWithRealHooks: () => Promise<void>;
   readonly flushTelemetry: () => Promise<void>;
   readonly read: (task: string) => Promise<unknown>;
@@ -90,7 +83,6 @@ async function organizationFrom562(
   mapleMode: MapleMode,
 ): Promise<TelemetryFixture> {
   const ingested: Array<{ readonly id: string; readonly metrics: ReadonlyArray<MetricBatchItem> }> = [];
-  const activeGrants = new Map<string, ReadonlyArray<RecordedGrant>>();
   const attempts = { count: 0 };
 
   const t = convexTest(schema, {
@@ -145,33 +137,18 @@ async function organizationFrom562(
         args: { organization: v.string() },
         handler: async () => [{ connection: "conn-maple-1" }],
       }),
-      allow: mutationGeneric({
-        args: {
-          connection: v.string(),
-          organization: v.string(),
-          holder: v.string(),
-          grants: v.array(v.object({ resourceType: v.string(), instance: v.string(), permission: v.string() })),
-        },
-        handler: async (_ctx, args) => {
-          activeGrants.set(args.holder, args.grants);
-          return { status: "allowed" };
-        },
-      }),
     }),
     "./maple/metrics.ts": async () => ({
       ingestBatch: actionGeneric({
         args: {
           connection: v.string(),
-          caller: v.object({ holder: v.string(), organization: v.string() }),
+          organization: v.string(),
           id: v.string(),
           metrics: v.array(metricBatchItem),
         },
         handler: async (_ctx, args) => {
           attempts.count += 1;
-          const granted = Option.exists(Option.fromUndefinedOr(activeGrants.get(args.caller.holder)), (grants) =>
-            grants.some((grant) => grant.resourceType === "metric" && grant.instance === args.id && grant.permission === "ingest"),
-          );
-          if (!granted) return { status: "refused", reason: "missing metric ingest grant" };
+          if (args.organization !== "jive-sh") return { status: "refused", reason: "wrong organization" };
           if (mapleMode === "fail") {
             if (attempts.count % 2 === 1) return { status: "refused", reason: "Maple answered HTTP 503" };
             throw new Error("Maple network timeout");
@@ -217,7 +194,6 @@ async function organizationFrom562(
     device,
     ingested,
     attempts,
-    activeGrants,
     registerWithRealHooks: async () => {
       // Runs the real deploy registration action (`workflows:register`), which builds real function handles
       // including `workflows:emitStepTelemetry` and updates all 6 workflows via `workflows:registerOne`.
@@ -431,12 +407,6 @@ function workerFor(fixture: TelemetryFixture, kind: Kind) {
   return { finish };
 }
 
-const assertAllGrantsRevoked = (activeGrants: ReadonlyMap<string, ReadonlyArray<RecordedGrant>>) => {
-  for (const [, grants] of activeGrants) {
-    expect(grants).toEqual([]);
-  }
-};
-
 describe.each<MapleMode>(["accept", "fail"])("5.6.2 → 5.8.0 real emitStepTelemetry hook migration (Maple %s)", (mapleMode) => {
   test.each(KINDS)(
     "$name: upgrading 3 old hooks via workflows:register runs all steps to completion cleanly",
@@ -472,7 +442,6 @@ describe.each<MapleMode>(["accept", "fail"])("5.6.2 → 5.8.0 real emitStepTelem
       } else {
         expect(fixture.ingested).toEqual([]);
       }
-      assertAllGrantsRevoked(fixture.activeGrants);
     },
     60_000,
   );
@@ -598,6 +567,5 @@ describe.each<MapleMode>(["accept", "fail"])("5.6.2 → 5.8.0 real emitStepTelem
     } else {
       expect(fixture.ingested).toEqual([]);
     }
-    assertAllGrantsRevoked(fixture.activeGrants);
   }, 30_000);
 });

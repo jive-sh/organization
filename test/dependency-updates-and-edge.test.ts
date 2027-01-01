@@ -23,20 +23,31 @@ import {
 import { v } from "convex/values";
 import { Array as Arr, Option, Predicate, Record, Schema } from "effect";
 import {
+  SHARED_PIPELINE_WORKFLOW_REF,
+  authorizeConnectorIssue,
   connectorEventsHttpPath,
+  evaluateWorkflowGrantChecks,
   eventMapperOf,
+  organizationAuthz,
   validateOrganizationDefinition,
-  workflowHolder,
   type ResourceEventEnvelope,
 } from "jive-abstract-organization/app/index.js";
 import * as httpModule from "../dist/convex/http";
 import { organization, workerModelResources } from "../dist/convex/installed";
-import { dependencyUpdatesEventMapperConfig, workflows as installedWorkflows } from "../dist/convex/installedWorkflows";
+import { workflows as installedWorkflows } from "../dist/convex/installedWorkflows";
 import schema from "../dist/convex/schema";
-import * as teamsModule from "../dist/convex/teams";
 import * as workersModule from "../dist/convex/workers";
 import * as workflowsModule from "../dist/convex/workflows";
-import { edgeRepo, jiveEdgeDeployment, organizationDefinition, packageIndexRepo, repositoryDeployGrants, workflowResourceGrants } from "../src/index";
+import {
+  dependencyUpdatesGrants,
+  docsDeployGrants,
+  edgeDeployGrants,
+  edgeRepo,
+  jiveEdgeDeployment,
+  organizationDefinition,
+  packageIndexRepo,
+} from "../src/index";
+import { dependencyUpdatesEventMapperConfig } from "../src/workflows";
 import { sessionModules } from "./sessions";
 
 const fakeConnectorTables = {
@@ -45,15 +56,6 @@ const fakeConnectorTables = {
     accountId: v.string(),
     accountName: v.string(),
   }).index("by_organization", ["organization"]),
-  grants: defineTable({
-    connection: v.string(),
-    organization: v.string(),
-    holder: v.string(),
-    resourceType: v.string(),
-    instance: v.string(),
-    permission: v.string(),
-    immutableId: v.optional(v.string()),
-  }).index("by_connection_holder", ["connection", "holder"]),
 };
 const fakeConnectorSchema = defineSchema(fakeConnectorTables);
 type FakeConnectorModel = DataModelFromSchemaDefinition<SchemaDefinition<typeof fakeConnectorTables, true>>;
@@ -64,12 +66,6 @@ const encodeNullExpiresAt = Schema.encodeSync(Schema.Struct({ expiresAt: Schema.
 interface FakeConnectorComponent {
   readonly connection: {
     readonly seed: FunctionReference<"mutation", "internal", { organization: string; accountId: string; accountName: string }, string>;
-    readonly readGrants: FunctionReference<
-      "query",
-      "internal",
-      { connection: string; holder: string },
-      ReadonlyArray<{ readonly resourceType: string; readonly instance: string; readonly permission: string }>
-    >;
   };
 }
 const isFakeConnectorComponent = (component: unknown): component is FakeConnectorComponent => Predicate.isNotNullish(component);
@@ -114,52 +110,9 @@ function makeFakeConnectorModules(input: {
           }));
         },
       }),
-      allow: fakeMutation({
-        args: {
-          connection: v.string(),
-          organization: v.string(),
-          holder: v.string(),
-          grants: v.array(
-            v.object({
-              resourceType: v.string(),
-              instance: v.string(),
-              permission: v.string(),
-              immutableId: v.optional(v.string()),
-            }),
-          ),
-        },
-        handler: async (ctx, args) => {
-          const existing = await ctx.db
-            .query("grants")
-            .withIndex("by_connection_holder", (q) => q.eq("connection", args.connection).eq("holder", args.holder))
-            .take(256);
-          for (const row of existing) await ctx.db.delete(row._id);
-          for (const grant of args.grants) {
-            await ctx.db.insert("grants", {
-              connection: args.connection,
-              organization: args.organization,
-              holder: args.holder,
-              resourceType: grant.resourceType,
-              instance: grant.instance,
-              permission: grant.permission,
-              ...Record.getSomes({ immutableId: Option.fromUndefinedOr(grant.immutableId) }),
-            });
-          }
-        },
-      }),
       seed: fakeMutation({
         args: { organization: v.string(), accountId: v.string(), accountName: v.string() },
         handler: async (ctx, args) => await ctx.db.insert("connections", args),
-      }),
-      readGrants: fakeQuery({
-        args: { connection: v.string(), holder: v.string() },
-        handler: async (ctx, args) =>
-          (
-            await ctx.db
-              .query("grants")
-              .withIndex("by_connection_holder", (q) => q.eq("connection", args.connection).eq("holder", args.holder))
-              .take(256)
-          ).map(({ resourceType, instance, permission }) => ({ resourceType, instance, permission })),
       }),
     }),
   };
@@ -382,8 +335,8 @@ describe("POST /connectors/github/webhook ingress & workflows:deliverResourceEve
   });
 });
 
-describe("jive-sh/edge and jive-sh/docs Cloudflare deploy grants and dependencyUpdates git-host grants", () => {
-  test("declares jiveEdgeDeployment, edgeRepo, packageIndexRepo and syncs edge, docs & dependencyUpdates grants", async () => {
+describe("jive-sh/edge and jive-sh/docs declarative Cloudflare deploy grants", () => {
+  test("declares jiveEdgeDeployment, edgeRepo, packageIndexRepo, and repositoryGrants evaluated in organization code", async () => {
     expect(validateOrganizationDefinition(organizationDefinition, Option.some(organization))).toEqual([]);
     expect(jiveEdgeDeployment.provider).toBe("backend-host");
     expect(jiveEdgeDeployment.resourceType).toBe("deployment");
@@ -391,127 +344,216 @@ describe("jive-sh/edge and jive-sh/docs Cloudflare deploy grants and dependencyU
     expect(jiveEdgeDeployment.id).toBe("jive-edge");
     expect(edgeRepo.id).toBe("jive-sh/edge");
     expect(packageIndexRepo.id).toBe("jive-sh/package-index");
-    expect(repositoryDeployGrants).toContainEqual({
-      repository: "jive-sh/edge",
+    expect(organizationDefinition.workflowGrants).toEqual([dependencyUpdatesGrants]);
+    expect(organizationDefinition.repositoryGrants).toEqual([edgeDeployGrants, docsDeployGrants]);
+    expect(edgeDeployGrants).toMatchObject({
       repositoryId: "1518534141",
-      mount: "cloudflare",
-      grants: [{ resourceType: "deployment", instance: "jive-edge", permission: "deploy" }],
+      maybeRepository: Option.some("jive-sh/edge"),
+      scope: "deploy",
+      maybeEnvironment: Option.none(),
+      resourceGrants: [
+        {
+          kind: "resource",
+          provider: "backend-host",
+          resourceType: "deployment",
+          module: "deployments",
+          connectorMount: "cloudflare",
+          instance: "jive-edge",
+          permissions: ["deploy"],
+        },
+      ],
     });
-    expect(repositoryDeployGrants).toContainEqual({
-      repository: "jive-sh/docs",
+    expect(docsDeployGrants).toMatchObject({
       repositoryId: "1444982662",
-      mount: "cloudflare",
-      grants: [
-        { resourceType: "site", instance: "jive-sh/docs", permission: "publish" },
-        { resourceType: "site", instance: "jive-sh/docs", permission: "administer" },
-        { resourceType: "zone", instance: "jive.sh", permission: "read" },
-        { resourceType: "record", instance: "*", permission: "read" },
-        { resourceType: "record", instance: "*", permission: "write" },
+      maybeRepository: Option.some("jive-sh/docs"),
+      scope: "deploy",
+      maybeEnvironment: Option.none(),
+      resourceGrants: [
+        {
+          kind: "resource",
+          provider: "static-site-host",
+          resourceType: "site",
+          module: "sites",
+          connectorMount: "cloudflare",
+          instance: "jive-sh/docs",
+          permissions: ["administer", "publish"],
+        },
+        {
+          kind: "resource",
+          provider: "domain-host",
+          resourceType: "zone",
+          module: "zones",
+          connectorMount: "cloudflare",
+          instance: "jive.sh",
+          permissions: ["read"],
+        },
+        {
+          kind: "resource",
+          provider: "domain-host",
+          resourceType: "record",
+          module: "records",
+          connectorMount: "cloudflare",
+          instance: "*",
+          permissions: ["read", "write"],
+        },
       ],
     });
-    expect(workflowResourceGrants).toContainEqual({
-      workflow: "dependencyUpdates",
-      mount: "github",
-      grants: [
-        { resourceType: "repository", instance: "*", permission: "read" },
-        { resourceType: "repository", instance: "*", permission: "write-source" },
-        { resourceType: "pullRequest", instance: "*", permission: "read" },
-        { resourceType: "pullRequest", instance: "*", permission: "write-source" },
-        { resourceType: "pullRequest", instance: "*", permission: "comment" },
-        { resourceType: "pullRequest", instance: "*", permission: "merge" },
-      ],
+
+    const settings = organizationAuthz(organizationDefinition.authzPolicy);
+    const noopQueryCtx = {
+      runQuery: () => Promise.reject(new Error("unexpected runQuery for static repository deploy grant")),
+    };
+    const deployJob = (id: string, name: string) => ({
+      kind: "job" as const,
+      holder: `repository:${id}`,
+      job: {
+        repository: { id, owner: "jive-sh", name },
+        repositoryOwnerId: "214628231",
+        workflowRef: `jive-sh/${name}/.github/workflows/pipeline.yml@refs/heads/main`,
+        environment: "Production",
+        ref: "refs/heads/main",
+        eventName: "push" as const,
+        jobWorkflowRef: SHARED_PIPELINE_WORKFLOW_REF,
+      },
     });
 
-    const t = convexTest(schema, {
-      ...sessionModules,
-      "./app/_generated/api.ts": async () => ({}),
-      "./app/teams.ts": async () => teamsModule,
-    });
-    t.registerComponent(
-      "cloudflare",
-      fakeConnectorSchema,
-      makeFakeConnectorModules({
-        types: [
-          { provider: "backend-host", type: "deployment", permissions: ["deploy", "administer"] },
-          { provider: "static-site-host", type: "site", permissions: ["preview", "publish", "administer"] },
-          { provider: "domain-host", type: "zone", permissions: ["read", "write"] },
-          { provider: "domain-host", type: "record", permissions: ["read", "write"] },
-        ],
-        maybeReceive: Option.none(),
+    const edgeCaller = deployJob("1518534141", "edge");
+    const docsCaller = deployJob("1444982662", "docs");
+    const otherCaller = deployJob("9999999999", "other");
+
+    expect(
+      await authorizeConnectorIssue(noopQueryCtx, {
+        organization,
+        settings,
+        caller: edgeCaller,
+        connectorMount: "cloudflare",
+        grant: { resourceType: "deployment", instance: "jive-edge", permission: "deploy" },
+        maybeEnabledResources: Option.none(),
       }),
-    );
-    t.registerComponent(
-      "github",
-      fakeConnectorSchema,
-      makeFakeConnectorModules({
-        types: [
-          { provider: "git-host", type: "repository", permissions: ["read", "provision", "administer", "write-source"] },
-          { provider: "git-host", type: "pullRequest", permissions: ["read", "write-source", "comment", "merge"] },
-        ],
-        maybeReceive: Option.none(),
+    ).toEqual({
+      status: "allowed",
+      matchedBy: "repository:1518534141",
+      resolvedGrant: { resourceType: "deployment", instance: "jive-edge", permission: "deploy" },
+    });
+    expect(
+      await authorizeConnectorIssue(noopQueryCtx, {
+        organization,
+        settings,
+        caller: edgeCaller,
+        connectorMount: "cloudflare",
+        grant: { resourceType: "site", instance: "jive-sh/docs", permission: "publish" },
+        maybeEnabledResources: Option.none(),
       }),
-    );
-    for (const mount of ["packageRegistryNpm", "backendHostConvex", "taskBoardJira", "computeDigitalOcean", "maple"]) {
-      t.registerComponent(mount, fakeConnectorSchema, makeFakeConnectorModules({ types: [], maybeReceive: Option.none() }));
-    }
+    ).toMatchObject({ status: "refused" });
 
-    const cfConn = await t.mutation(componentOf("cloudflare").connection.seed, {
-      organization,
-      accountId: "cf-jive-sh",
-      accountName: "Jive",
-    });
-    const ghConn = await t.mutation(componentOf("github").connection.seed, {
-      organization,
-      accountId: "gh-jive-sh",
-      accountName: "jive-sh",
-    });
-
-    const syncResourceGrantsRef = makeFunctionReference<
-      "action",
-      Record<string, never>,
-      {
-        readonly synced: ReadonlyArray<{ readonly team: string; readonly mount: string; readonly connection: string; readonly grants: number }>;
-        readonly skipped: ReadonlyArray<string>;
-        readonly repositoryGrants: ReadonlyArray<{ readonly holder: string; readonly mount: string; readonly connection: string; readonly grants: number }>;
-        readonly workflowGrants: ReadonlyArray<{ readonly holder: string; readonly mount: string; readonly connection: string; readonly grants: number }>;
-      }
-    >("teams:syncResourceGrants");
-    const syncResult = await t.action(syncResourceGrantsRef, {});
-    expect(syncResult.repositoryGrants).toEqual([
-      { holder: "repository:1518534141", mount: "cloudflare", connection: cfConn, grants: 1 },
-      { holder: "repository:1444982662", mount: "cloudflare", connection: cfConn, grants: 5 },
-    ]);
-    expect(syncResult.workflowGrants).toEqual([{ holder: workflowHolder("dependencyUpdates"), mount: "github", connection: ghConn, grants: 6 }]);
-
-    const edgeGrants = await t.query(componentOf("cloudflare").connection.readGrants, {
-      connection: cfConn,
-      holder: "repository:1518534141",
-    });
-    expect(edgeGrants).toEqual([{ resourceType: "deployment", instance: "jive-edge", permission: "deploy" }]);
-
-    const docsGrants = await t.query(componentOf("cloudflare").connection.readGrants, {
-      connection: cfConn,
-      holder: "repository:1444982662",
-    });
-    expect(docsGrants).toEqual([
+    for (const grant of [
       { resourceType: "site", instance: "jive-sh/docs", permission: "publish" },
       { resourceType: "site", instance: "jive-sh/docs", permission: "administer" },
       { resourceType: "zone", instance: "jive.sh", permission: "read" },
-      { resourceType: "record", instance: "*", permission: "read" },
-      { resourceType: "record", instance: "*", permission: "write" },
-    ]);
+      { resourceType: "record", instance: "jive.sh/rec-1", permission: "read" },
+      { resourceType: "record", instance: "jive.sh/rec-1", permission: "write" },
+    ]) {
+      expect(
+        await authorizeConnectorIssue(noopQueryCtx, {
+          organization,
+          settings,
+          caller: docsCaller,
+          connectorMount: "cloudflare",
+          grant,
+          maybeEnabledResources: Option.none(),
+        }),
+      ).toEqual({
+        status: "allowed",
+        matchedBy: "repository:1444982662",
+        resolvedGrant: grant,
+      });
+    }
+    expect(
+      await authorizeConnectorIssue(noopQueryCtx, {
+        organization,
+        settings,
+        caller: docsCaller,
+        connectorMount: "cloudflare",
+        grant: { resourceType: "deployment", instance: "jive-edge", permission: "deploy" },
+        maybeEnabledResources: Option.none(),
+      }),
+    ).toMatchObject({ status: "refused" });
+    expect(
+      await authorizeConnectorIssue(noopQueryCtx, {
+        organization,
+        settings,
+        caller: otherCaller,
+        connectorMount: "cloudflare",
+        grant: { resourceType: "deployment", instance: "jive-edge", permission: "deploy" },
+        maybeEnabledResources: Option.none(),
+      }),
+    ).toMatchObject({ status: "refused" });
+  });
+});
 
-    const workflowGrants = await t.query(componentOf("github").connection.readGrants, {
-      connection: ghConn,
-      holder: workflowHolder("dependencyUpdates"),
+describe("dependencyUpdates declarative GitHub workflow grants", () => {
+  const check = (resourceType: string, permission: string, instance: string) => ({
+    provider: "git-host",
+    resourceType,
+    permission,
+    instance,
+    maybeParentInstance: Option.none(),
+    matchMode: "exact-or-wildcard" as const,
+    maybeArgKey: Option.some("id"),
+  });
+  const decide = (workflow: string, connectorMount: string, checks: ReadonlyArray<ReturnType<typeof check>>) =>
+    evaluateWorkflowGrantChecks({
+      policy: organizationDefinition.authzPolicy,
+      workflow,
+      connectorMount,
+      checks,
+      args: { id: checks[0]?.instance },
+      maybeEnabledResources: Option.none(),
     });
-    expect(workflowGrants).toEqual([
-      { resourceType: "repository", instance: "*", permission: "read" },
-      { resourceType: "repository", instance: "*", permission: "write-source" },
-      { resourceType: "pullRequest", instance: "*", permission: "read" },
-      { resourceType: "pullRequest", instance: "*", permission: "write-source" },
-      { resourceType: "pullRequest", instance: "*", permission: "comment" },
-      { resourceType: "pullRequest", instance: "*", permission: "merge" },
-    ]);
+
+  test("keeps main's grants: any repository read and updated, any pull request read, updated, commented on and merged", () => {
+    expect(dependencyUpdatesGrants).toMatchObject({
+      workflow: "dependencyUpdates",
+      resourceGrants: [
+        {
+          kind: "resource",
+          provider: "git-host",
+          resourceType: "repository",
+          module: "repositories",
+          connectorMount: "github",
+          instance: "*",
+          permissions: ["read", "write-source"],
+        },
+        {
+          kind: "resource",
+          provider: "git-host",
+          resourceType: "pullRequest",
+          module: "pullRequests",
+          connectorMount: "github",
+          instance: "*",
+          permissions: ["comment", "merge", "read", "write-source"],
+        },
+      ],
+    });
+    for (const permission of ["read", "write-source"]) {
+      expect(decide("dependencyUpdates", "github", [check("repository", permission, "jive-sh/edge")])).toMatchObject({
+        status: "allowed",
+        matchedBy: "workflow:dependencyUpdates",
+      });
+    }
+    for (const permission of ["read", "write-source", "comment", "merge"]) {
+      expect(decide("dependencyUpdates", "github", [check("pullRequest", permission, "jive-sh/edge/12")])).toMatchObject({
+        status: "allowed",
+        matchedBy: "workflow:dependencyUpdates",
+      });
+    }
+  });
+
+  test("grants nothing wider: no other permission, no other connector and no other workflow", () => {
+    expect(decide("dependencyUpdates", "github", [check("repository", "administer", "jive-sh/edge")])).toMatchObject({ status: "refused" });
+    expect(decide("dependencyUpdates", "cloudflare", [check("repository", "read", "jive-sh/edge")])).toMatchObject({ status: "refused" });
+    for (const workflow of ["computeCheck", "commentAnswering", "skillRefinement", "commandDocMaintenance", "commandDocMaintenanceHourly"]) {
+      expect(decide(workflow, "github", [check("repository", "read", "jive-sh/edge")])).toMatchObject({ status: "refused" });
+    }
   });
 });

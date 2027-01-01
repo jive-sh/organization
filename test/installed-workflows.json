@@ -1,0 +1,56 @@
+[
+  {
+    "graphSha256": "227374049b4d7c623b7802044f84572d91108558cdc6f95125fb93123b3b9c37",
+    "name": "computeCheck",
+    "package": {
+      "name": "jive-agentic-workflow-compute-check",
+      "repository": "https://github.com/jive-sh/jive-agentic-workflow-compute-check",
+      "version": "0.10.0"
+    }
+  },
+  {
+    "graphSha256": "eaea093c500415c1345a7d0e3e03af495986792b0d445767f01dc9c7f87594f0",
+    "name": "commentAnswering",
+    "package": {
+      "name": "jive-agentic-workflow-comment-answering",
+      "repository": "https://github.com/jive-sh/jive-agentic-workflow-comment-answering",
+      "version": "0.4.0"
+    }
+  },
+  {
+    "graphSha256": "e044a0c79791d85534e5ad1fabfb7de5b410fbafe26cce049c4fac786bbb71a9",
+    "name": "skillRefinement",
+    "package": {
+      "name": "jive-agentic-workflow-skill-refinement",
+      "repository": "https://github.com/jive-sh/jive-agentic-workflow-skill-refinement",
+      "version": "0.11.0"
+    }
+  },
+  {
+    "graphSha256": "c5f187e0f03fbd899581464eab7c7ecd9f62ba4849606bc9ef98e66410c667c0",
+    "name": "commandDocMaintenance",
+    "package": {
+      "name": "jive-agentic-workflow-command-doc-maintenance",
+      "repository": "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance",
+      "version": "0.6.0"
+    }
+  },
+  {
+    "graphSha256": "74894736f625c146cbc4e7588bc761fb8730370469c9e71e2ea89c3726c279ed",
+    "name": "commandDocMaintenanceHourly",
+    "package": {
+      "name": "jive-agentic-workflow-command-doc-maintenance",
+      "repository": "https://github.com/jive-sh/jive-agentic-workflow-command-doc-maintenance",
+      "version": "0.6.0"
+    }
+  },
+  {
+    "graphSha256": "c0ef67002137efb9b176378adc94aa9095693ac9d6a6d8fced3eacf89064c6d4",
+    "name": "dependencyUpdates",
+    "package": {
+      "name": "jive-agentic-workflow-dependency-updates",
+      "repository": "https://github.com/jive-sh/jive-agentic-workflow-dependency-updates",
+      "version": "0.2.0"
+    }
+  }
+]

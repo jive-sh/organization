@@ -1,5 +1,5 @@
 import { componentsGeneric } from "convex/server";
-import { machineLaunchUses, teamAuth, twoFactorAuth, workflowFunctions } from "jive-abstract-organization/app/index.js";
+import { machineLaunchUses, organizationAuthz, teamAuth, twoFactorAuth, workflowFunctions } from "jive-abstract-organization/app/index.js";
 import { skillRefinement } from "jive-agentic-workflow-skill-refinement/workflows";
 import { connectors, organization, workerModelResources, workflowNames } from "./installed";
 import { workflows } from "./installedWorkflows";
@@ -20,7 +20,6 @@ export const {
   registerOne: registerDefinition,
   remove,
   setBudgets,
-  provisionResource,
   bindResources,
   unbindResource,
   unboundResources,
@@ -32,6 +31,7 @@ export const {
   requeueTask,
   setTaskFields,
   task,
+  taskStatus,
   counts,
   modelGroups,
   installedWorkflows,
@@ -56,7 +56,6 @@ export const {
   sweepSubWorkflowTasks,
   resourceOfRun,
   callResource,
-  _platformCallResource,
   bindingImmutableIds,
 } = workflowFunctions(
   {
@@ -69,6 +68,7 @@ export const {
   },
   teamAuth(organizationDefinition.policy),
   twoFactorAuth(organizationDefinition.twoFactorPolicy),
+  organizationAuthz(organizationDefinition.authzPolicy),
 );
 
 export const registerOne = guardedRegistration(skillRefinement);
